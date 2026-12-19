@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.env
+# Local database, auth cookie key and generated data never get committed
+data/*.db
+data/.cookie_key
+data/synthetic/
+requirements.lock.txt

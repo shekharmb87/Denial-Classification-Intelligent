@@ -1,0 +1,73 @@
+"""Shared Streamlit helpers (permission checks and the data-quality report widgets)."""
+from __future__ import annotations
+
+from typing import Dict, List, Optional, Tuple
+
+import pandas as pd
+import streamlit as st
+
+from denial_agent.auth import users
+from denial_agent.ingestion.export import to_safe_csv
+
+SEVERITY_ICON = {"error": "🔴", "warning": "🟠", "info": "🔵"}
+
+
+def current_user() -> Tuple[str, str]:
+    return st.session_state["username"], st.session_state["role"]
+
+
+def require(permission: str) -> None:
+    """Stop the page unless the signed-in role has this permission."""
+    if not users.can(st.session_state.get("role"), permission):
+        st.error("Your role does not allow this page.")
+        st.stop()
+
+
+def render_report(issues: pd.DataFrame, completeness: pd.DataFrame, mapped: Dict[str, str],
+                  dropped: List[Tuple[str, str]], key: str) -> None:
+    """Issues, column mapping and the missing-information view for one batch."""
+    tab_issues, tab_missing, tab_cols = st.tabs(["Issues", "Missing information", "Columns"])
+
+    with tab_issues:
+        if issues.empty:
+            st.success("No issues found.")
+        else:
+            by_code = (issues.groupby(["severity", "code"]).size().reset_index(name="count")
+                       .sort_values(["severity", "count"], ascending=[True, False]))
+            st.caption("Summary by issue type")
+            st.dataframe(by_code, hide_index=True, width="stretch")
+            chosen = st.multiselect("Show severities", ["error", "warning", "info"],
+                                    default=["error", "warning"], key=key + "_sev")
+            view = issues[issues["severity"].isin(chosen)]
+            st.caption("{:,} issue(s) shown".format(len(view)))
+            st.dataframe(view, hide_index=True, width="stretch")
+
+    with tab_missing:
+        st.caption("Share of loaded rows with a value for each schema column. "
+                   "Empty columns limit what the analysis can conclude.")
+        empty = completeness[(completeness["pct"] == 0) & completeness["impact_if_missing"].ne("")]
+        if len(empty):
+            st.warning("These columns are entirely empty, so the listed conclusions cannot be supported:")
+            for rec in empty.to_dict("records"):
+                st.markdown("- **{}** — {}".format(rec["column"], rec["impact_if_missing"]))
+        partial = completeness[(completeness["pct"] > 0) & (completeness["pct"] < 100)]
+        if len(partial):
+            st.info("Partially populated: " + ", ".join(
+                "{} ({:.0f}%)".format(r["column"], r["pct"]) for r in partial.to_dict("records")))
+        st.dataframe(
+            completeness[["column", "level", "tier", "pct", "populated", "total"]],
+            hide_index=True, width="stretch",
+            column_config={"pct": st.column_config.ProgressColumn("populated %", min_value=0, max_value=100,
+                                                                  format="%.1f%%")})
+
+    with tab_cols:
+        st.caption("How your file's columns were matched to the schema.")
+        st.dataframe(pd.DataFrame([{"your column": k, "schema column": v} for k, v in mapped.items()]),
+                     hide_index=True, width="stretch")
+        if dropped:
+            st.caption("Columns that were NOT stored")
+            st.dataframe(pd.DataFrame(dropped, columns=["your column", "reason"]), hide_index=True, width="stretch")
+
+
+def csv_download(label: str, df: pd.DataFrame, file_name: str, key: Optional[str] = None) -> None:
+    st.download_button(label, to_safe_csv(df), file_name=file_name, mime="text/csv", key=key)

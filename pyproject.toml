@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "denial-agent"
+version = "0.1.0"
+description = "US Healthcare Denial Intelligence Agent (MVP) - synthetic data only"
+requires-python = ">=3.9"
+dependencies = [
+    "pandas>=2.0",
+    "openpyxl>=3.1",
+    "sqlalchemy>=2.0",
+    "pyyaml>=6.0",
+    "streamlit>=1.40",
+    "streamlit-authenticator>=0.4",
+    "bcrypt>=4.0",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "app"]
+addopts = "-q"

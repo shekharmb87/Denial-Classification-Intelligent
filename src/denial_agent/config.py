@@ -1,0 +1,48 @@
+"""Central configuration. Values come from environment variables / .env."""
+from __future__ import annotations
+
+import os
+import secrets
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parents[2]
+load_dotenv(ROOT / ".env")
+
+DATA_DIR = ROOT / "data"
+
+# Upload guard rails
+MAX_UPLOAD_MB = 25
+MAX_UPLOAD_ROWS = 100_000
+
+SCHEMA_VERSION = "1.0"
+
+ROLES = ("analyst", "reviewer", "admin")
+
+
+def db_path() -> Path:
+    raw = os.environ.get("DENIAL_DB_PATH")
+    path = Path(raw) if raw else DATA_DIR / "denial_agent.db"
+    if not path.is_absolute():
+        path = ROOT / path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def db_url() -> str:
+    return "sqlite:///" + db_path().as_posix()
+
+
+def cookie_key() -> str:
+    """Secret for signing login cookies (env var, else a persisted random key)."""
+    env = os.environ.get("AUTH_COOKIE_KEY")
+    if env:
+        return env
+    key_file = DATA_DIR / ".cookie_key"
+    if key_file.exists():
+        return key_file.read_text(encoding="utf-8").strip()
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    key = secrets.token_urlsafe(48)
+    key_file.write_text(key, encoding="utf-8")
+    return key
