@@ -449,3 +449,89 @@ def test_admin_rejects_a_bad_enrollment_file_without_saving(seeded, monkeypatch)
     assert "Nothing was saved" in _text(at)
     with session_scope() as s:
         assert repository.enrollment_by_payer(s) == {}
+
+
+# ---- worklist page ---------------------------------------------------------------------------------
+def _wl_page(user="ana", role="analyst"):
+    return _as(AppTest.from_file(str(APP / "views" / "worklist.py"), default_timeout=60), user, role)
+
+
+def _worklist_setup():
+    import datetime as dt
+    from denial_agent.classification import service as classification_service
+    from denial_agent.rootcause import service as rc_service
+    rows = [base_row(carc="197", auth_required_flag="Y", appeal_deadline="2026-12-05"),
+            base_row(invoice_number="INV2", carc="197", auth_required_flag="Y", appeal_deadline="2027-03-01",
+                     outstanding_balance="900.00", billed_amount="900.00", denied_amount="900.00"),
+            base_row(invoice_number="INV3", carc="45", group_code="CO"),
+            base_row(invoice_number="INV4", carc="99")]
+    batch_id = _classification_setup(rows, RC_MAPPING)
+    with session_scope() as s:
+        classification_service.classify_batch(s, batch_id, "ana")
+        rc_service.run_analysis(s, batch_id, "ana", as_of=dt.date(2026, 12, 1))
+    return batch_id
+
+
+def test_worklist_page_handles_no_batches(seeded):
+    at = _wl_page().run()
+    assert not at.exception, at.exception
+    assert "No batches loaded yet" in _text(at)
+
+
+def test_worklist_page_requires_an_analysis_first(seeded):
+    _classification_setup([base_row(carc="197")], RC_MAPPING)
+    at = _wl_page().run()
+    assert not at.exception, at.exception
+    assert "has not been analysed yet" in _text(at)
+    assert not any(b.label.endswith("worklist") for b in at.button)
+
+
+def test_worklist_page_builds_ranks_and_explains(seeded):
+    _worklist_setup()
+    at = _wl_page().run()
+    assert not at.exception, at.exception
+    assert "The worklist for this batch has not been built yet" in _text(at)
+    next(b for b in at.button if b.label == "Build worklist").click().run()
+    assert not at.exception, at.exception
+    metrics = {m.label: m.value for m in at.metric}
+    assert (metrics["On the worklist"], metrics["Act now"], metrics["Deadline passed"]) == ("3", "1", "0")
+    assert [t.label for t in at.tabs] == ["Worklist", "By team", "How the score works"]
+    text = _text(at)
+    assert "Suggestions only" in text and "Act now" in text
+    assert any("not a prediction that an appeal will succeed" in c.value for c in at.caption)
+    # the line picker explains the top line (INV1: 4 days left)
+    assert any("4 day(s) left" in e.value for e in at.markdown)
+
+
+def test_worklist_page_hides_build_button_from_reviewers_but_shows_results(seeded):
+    from denial_agent.prioritization import service as pz_service
+    batch_id = _worklist_setup()
+    with session_scope() as s:
+        pz_service.build_worklist(s, batch_id, "ana")
+    at = _wl_page("rev", "reviewer").run()
+    assert not at.exception, at.exception
+    assert not any(b.label.endswith("worklist") for b in at.button)
+    assert any("Your role can view the worklist" in c.value for c in at.caption)
+    assert {m.label for m in at.metric} >= {"On the worklist", "Act now"}
+
+
+def test_worklist_page_warns_when_the_analysis_was_rerun(seeded):
+    from denial_agent.prioritization import service as pz_service
+    from denial_agent.rootcause import service as rc_service
+    batch_id = _worklist_setup()
+    with session_scope() as s:
+        pz_service.build_worklist(s, batch_id, "ana")
+        rc_service.run_analysis(s, batch_id, "ana")
+    at = _wl_page().run()
+    assert not at.exception, at.exception
+    assert "re-run after this worklist" in _text(at)
+    assert any(b.label == "Rebuild worklist" for b in at.button)
+
+
+def test_worklist_page_reports_a_broken_policy_instead_of_crashing(seeded, monkeypatch):
+    from denial_agent.prioritization import policy as policy_module
+    _worklist_setup()
+    monkeypatch.setattr(policy_module, "POLICY_FILE", Path(__file__))     # a Python file is not a valid policy
+    at = _wl_page().run()
+    assert not at.exception, at.exception
+    assert "policy file has a problem" in _text(at)

@@ -1,0 +1,44 @@
+# Worklist prioritisation policy.
+#
+# These numbers are STARTING DEFAULTS chosen for transparency, not facts about any payer. Your revenue-cycle
+# leadership should review and change them. Nothing here claims how likely an appeal is to win: the tool has no
+# outcome history, so it ranks by money at stake, time left, and how well the claim data explains the denial.
+#
+# score (0-100) = 100 x ( weight.value x value + weight.urgency x urgency + weight.evidence x evidence )
+# Each of value / urgency / evidence is a number from 0 to 1, worked out below.
+
+version: 1
+
+weights:                    # must add up to 1.0
+  value: 0.45
+  urgency: 0.35
+  evidence: 0.20
+
+value:
+  # Outstanding balance that earns the full value score (1.0). Smaller balances score on a log scale, so a
+  # $100 line is not treated as worthless next to a $10,000 one.
+  full_score_at: 10000
+
+urgency:
+  # Days left to appeal, as of the analysis date. The first band whose limit is >= the days left applies.
+  bands:
+    - {within_days: 7,  score: 1.0}
+    - {within_days: 14, score: 0.85}
+    - {within_days: 30, score: 0.6}
+    - {within_days: 60, score: 0.35}
+  beyond_bands: 0.1         # more days left than the last band
+  unknown: 0.3              # no appeal deadline in the file or the Payer rules table (flagged on the line)
+  passed: 0.0               # the appeal deadline appears to have passed
+
+evidence:
+  # How well the claim data explains the most likely cause. Lines whose cause is poorly evidenced still need
+  # work (to find out why), so these are modest differences rather than a filter.
+  supported: 1.0
+  possible: 0.6
+  insufficient: 0.3
+  contradicted: 0.2
+  unmapped: 0.0             # the CARC is not in the mapping, so no cause was analysed
+
+tiers:
+  urgent_within_days: 14    # appeal deadline this close (and not passed) puts the line in "Act now"
+  low_value_below: 50       # outstanding balance below this puts the line in "Low value" (0 turns the lane off)

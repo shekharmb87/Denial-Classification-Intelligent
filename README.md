@@ -14,7 +14,7 @@ columns and diagnosis codes are dropped on upload and reported.
 | M1 Ingestion, validation, DB, login, data-quality pages | done |
 | M2 CARC mapping upload + rule-based classification | done |
 | M3 Root-cause + action rule engine | done |
-| M4 Prioritisation + worklist | |
+| M4 Prioritisation + worklist | done |
 | M5 Analytics | |
 | M6 Claude explanations + executive summary | |
 | M7 Review workflow + audit | |
@@ -59,6 +59,9 @@ Sign in, then:
 4. **Classification**: run classification on the batch.
 5. **Root cause & actions**: run the analysis for the batch (analyst/admin), then open a line to see its likely causes, the
    evidence for each, the missing information, and the suggested next steps.
+
+6. **Worklist**: build the ranked worklist from the analysis (analyst/admin). Filter by lane, team, payer or category group,
+   see why any line ranks where it does, and download it.
 
 Set your organisation's name under **Admin → Branding**; it appears in the sidebar logo and on the sign-in screen
 (until then it shows the placeholder "Your Health System").
@@ -120,6 +123,20 @@ How a line is classified:
   `python scripts\export_rules_doc.py` to refresh the reference doc; the tests fail if it is out of date.
 - Every run is stored (rules fingerprint, mapping version, as-of date), and the page warns when classification, payer rules or the rules
   changed after a run.
+
+## Worklist (M4)
+
+- Rule-based and deterministic: score (0-100) = money at stake + time left to appeal + how well the claim data explains the
+  cause, weighted by `src/denial_agent/prioritization/policy.yaml`. Every line shows its three factors and its reasons.
+- **Lanes are decided before scores**: *Act now* (appeal deadline within the policy's limit), *Work next*, *Confirm deadline*
+  (the deadline appears to have passed, so confirm the date before any appeal work), *Low value* and *Needs code mapping*.
+  The worklist is ordered lane first, then score. Non-denial adjustments are never listed.
+- It does **not** predict whether an appeal will succeed: the tool has no outcome history. The weights and bands are starting
+  defaults for your revenue-cycle leaders to review, not payer facts. A bad policy file stops loading with a message rather than
+  silently changing the ranking.
+- Deadlines use the analysis run's as-of date and the same filing/appeal sources as the root-cause page (file first, then
+  Payer rules); a line with no known deadline is flagged, never guessed.
+- Each build is stored (analysis run, policy fingerprint). The page warns when the analysis, payer rules or policy changed afterwards.
 
 ## Documentation
 

@@ -33,7 +33,7 @@ class RunSummary:
     counts: Dict[str, int]
 
 
-def _payer_rules(session: Session) -> Dict[str, Dict[str, Any]]:
+def payer_rules(session: Session) -> Dict[str, Dict[str, Any]]:
     return {r.payer_key: {"timely_filing_days": r.timely_filing_days, "appeal_days": r.appeal_days}
             for r in session.scalars(select(PayerRule))}
 
@@ -76,7 +76,7 @@ def run_analysis(session: Session, batch_id: int, username: str, as_of: Optional
         raise ValueError("Batch {} has no lines.".format(batch_id))
     as_of = as_of or dt.date.today()
     ruleset = get_ruleset()
-    analyses = analyse_frame(df, _payer_rules(session), as_of, ruleset, repository.enrollment_by_payer(session))
+    analyses = analyse_frame(df, payer_rules(session), as_of, ruleset, repository.enrollment_by_payer(session))
 
     versions = set(int(v) for v in df["mapping_version_id"].dropna().unique())
     outcomes = Counter(a.outcome for a in analyses)

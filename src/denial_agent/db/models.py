@@ -270,6 +270,40 @@ class Recommendation(Base):
     review_status: Mapped[str] = mapped_column(String(12), default="pending")
 
 
+class PriorityRun(Base):
+    """One worklist built from one analysis run. Kept (never overwritten) so later review decisions can point at
+    exactly the ranking a person was shown."""
+    __tablename__ = "priority_run"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    batch_id: Mapped[int] = mapped_column(ForeignKey("upload_batch.id"), index=True)
+    analysis_run_id: Mapped[int] = mapped_column(ForeignKey("analysis_run.id"), index=True)
+    run_by: Mapped[str] = mapped_column(String(32))
+    run_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    policy_hash: Mapped[str] = mapped_column(String(64))
+    items: Mapped[int] = mapped_column(Integer)
+    counts_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+class PriorityItem(Base):
+    """One ranked denial line. Non-denial adjustments are not on the worklist."""
+    __tablename__ = "priority_item"
+    __table_args__ = (UniqueConstraint("run_id", "line_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("priority_run.id"), index=True)
+    line_id: Mapped[int] = mapped_column(ForeignKey("invoice_line_denial.id"), index=True)
+    rank: Mapped[int] = mapped_column(Integer)
+    tier: Mapped[str] = mapped_column(String(16), index=True)
+    score: Mapped[float] = mapped_column(Numeric(5, 1, asdecimal=False))
+    outstanding_balance: Mapped[Optional[float]] = mapped_column(_money(), nullable=True)
+    appeal_deadline: Mapped[Optional[dt.date]] = mapped_column(Date, nullable=True)
+    appeal_days_remaining: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    primary_status: Mapped[Optional[str]] = mapped_column(String(12), nullable=True)
+    first_action: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    owner: Mapped[Optional[str]] = mapped_column(String(60), nullable=True)
+    components_json: Mapped[str] = mapped_column(Text)
+    reasons_json: Mapped[str] = mapped_column(Text)
+
+
 class AppSetting(Base):
     """Small key/value store for admin-editable settings (e.g. the provider name shown in the header)."""
     __tablename__ = "app_setting"
