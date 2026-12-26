@@ -94,7 +94,7 @@ def test_upload_page_blocks_reviewers(seeded):
 def test_admin_page_renders_for_admin(seeded):
     at = _as(AppTest.from_file(str(APP / "views" / "admin.py"), default_timeout=30), "alice", "admin").run()
     assert not at.exception
-    assert [t.label for t in at.tabs] == ["Payer rules", "Provider enrollment", "Denial categories", "Branding", "AI", "Users", "Audit log"]
+    assert [t.label for t in at.tabs] == ["Payer rules", "Provider enrollment", "Denial categories", "Branding", "AI", "Review", "Users", "Audit log"]
 
 
 # ---- upload -> commit -> data quality -----------------------------------------------------------------
@@ -765,3 +765,149 @@ def test_root_cause_line_panel_is_off_until_enabled_then_explains_one_line(seede
 
 
 import json  # noqa: E402
+
+
+# ---- review page, admin review/audit, sign-in audit -------------------------------------------------------------------
+def _review_page(user="rev", role="reviewer"):
+    return _as(AppTest.from_file(str(APP / "views" / "review.py"), default_timeout=90), user, role)
+
+
+def _radio(at, label):
+    return next(r for r in at.radio if r.label == label)
+
+
+def _steps(batch_id=1):
+    from denial_agent.review import service as review_service
+    with session_scope() as s:
+        return review_service.queue_df(s, batch_id)[1]
+
+
+def test_review_page_handles_no_batches_and_unanalysed_batches(seeded):
+    at = _review_page().run()
+    assert "No batches loaded yet" in _text(at)
+    _classification_setup([base_row(carc="197")], RC_MAPPING)
+    at = _review_page().run()
+    assert not at.exception, at.exception
+    assert "has not been analysed yet" in _text(at)
+
+
+def test_review_page_shows_the_queue_and_a_reviewer_approves_with_attestation(seeded):
+    from denial_agent.db.models import Recommendation
+    from denial_agent.review import workflow as wf
+    _worklist_setup()
+    at = _review_page().run()
+    assert not at.exception, at.exception
+    m = {x.label: x.value for x in at.metric}
+    assert int(m["Need a reviewer"]) >= 1 and m["Done"] == "0"
+    assert [t.label for t in at.tabs] == ["Steps", "Decision log"]
+    assert [o for o in _radio(at, "Show").options][0] == "Needs a reviewer"
+    assert [o for o in _radio(at, "Decision").options] == ["Approve", "Ask for more information", "Reject"]
+    # without the attestation nothing is saved
+    next(b for b in at.button if b.label == "Record decision").click().run()
+    assert any("Confirm that you reviewed the evidence" in e.value for e in at.error)
+    assert _steps()["status"].eq(wf.PENDING).all()
+    # with it, the step is approved and the decision log shows who did it
+    next(c for c in at.checkbox if c.label.startswith("I reviewed the evidence")).check()
+    next(t for t in at.text_area if t.label == "Comment").input("Checked the authorization status against the evidence.")
+    next(b for b in at.button if b.label == "Record decision").click().run()
+    assert not at.exception, at.exception
+    df = _steps()
+    assert (df["status"] == wf.APPROVED).sum() == 1
+    with session_scope() as s:
+        assert s.query(Recommendation).filter_by(review_status="approved").count() == 1
+        assert "review_approve" in [a.action for a in s.scalars(select(AuditLog))]
+    assert int({x.label: x.value for x in at.metric}["Approved, to do"]) == 1
+    at = _review_page().run()
+    assert any("1 decision(s)" in c.value for c in at.caption)
+
+
+def test_review_page_rejection_requires_a_comment(seeded):
+    from denial_agent.review import workflow as wf
+    _worklist_setup()
+    at = _review_page().run()
+    _radio(at, "Decision").set_value("reject")
+    next(b for b in at.button if b.label == "Record decision").click().run()
+    assert any("a comment is required" in e.value for e in at.error)
+    assert _steps()["status"].eq(wf.PENDING).all()
+
+
+def test_analysts_cannot_approve_and_draft_steps_offer_them_nothing(seeded):
+    _worklist_setup()
+    at = _review_page("ana", "analyst").run()
+    assert not at.exception, at.exception
+    assert [o for o in _radio(at, "Show").options].index("Approved, to do") == 2          # analysts land on work to do, not the review queue
+    _radio(at, "Show").set_value("Needs a reviewer").run()
+    assert not any(r.label == "Decision" for r in at.radio)
+    assert any("Nothing your role can do" in c.value for c in at.caption)
+
+
+def test_analysts_can_finish_steps_that_need_no_review(seeded):
+    from denial_agent.review import workflow as wf
+    _worklist_setup()
+    at = _review_page("ana", "analyst").run()
+    _radio(at, "Show").set_value("Other pending").run()
+    assert [o for o in _radio(at, "Decision").options] == ["Mark done (completed outside this tool)"]
+    next(b for b in at.button if b.label == "Record decision").click().run()
+    assert not at.exception, at.exception
+    assert (_steps()["status"] == wf.DONE).sum() == 1
+
+
+def test_root_cause_page_shows_each_steps_review_status(seeded):
+    _root_cause_setup()
+    at = _rc_page().run()
+    next(b for b in at.button if b.label == "Run root-cause analysis").click().run()
+    caps = [c.value for c in at.caption if c.value.startswith("Review: ")]
+    assert caps and all("Pending" in c for c in caps)
+    assert any("a reviewer must approve this before it can be actioned" in c for c in caps)
+
+
+def test_admin_review_tab_toggles_separation_of_duties(seeded):
+    from denial_agent.review import service as review_service
+    at = _as(AppTest.from_file(str(APP / "views" / "admin.py"), default_timeout=60), "alice", "admin").run()
+    assert not at.exception, at.exception
+    box = next(c for c in at.checkbox if c.label.startswith("The person who ran an analysis cannot approve"))
+    assert box.value is True
+    box.uncheck()
+    next(f for f in at.button if f.label == "Save" and f.proto.form_id.startswith("review_policy")).click().run()
+    with session_scope() as s:
+        assert review_service.separate_duties(s) is False
+
+
+def test_admin_audit_tab_filters_and_reports_counts(seeded):
+    with session_scope() as s:
+        for who, action in (("ana", "upload_committed"), ("ana", "login"), ("rev", "login")):
+            repository.audit(s, who, action, "x")
+    at = _as(AppTest.from_file(str(APP / "views" / "admin.py"), default_timeout=60), "alice", "admin").run()
+    assert not at.exception, at.exception
+    assert any("matching entries" in c.value for c in at.caption)
+    next(w for w in at.multiselect if w.label == "User").select("rev").run()
+    assert not at.exception, at.exception
+    assert any(c.value.startswith("1 matching entry") for c in at.caption)
+    next(w for w in at.multiselect if w.label == "User").unselect("rev")
+    at.text_input(key="aud_text").input("no such thing").run()
+    assert any(c.value.startswith("0 matching entries") for c in at.caption)
+
+
+def test_signing_in_is_recorded_once(seeded):
+    at = AppTest.from_file(str(APP / "main.py"), default_timeout=30).run()
+    at.text_input[0].input("alice")
+    at.text_input[1].input(PASSWORD)
+    at.button[0].click().run()
+    assert not at.exception, at.exception
+    at.run()                                                                   # a rerun must not record a second sign-in
+    with session_scope() as s:
+        logins = [a for a in s.scalars(select(AuditLog)) if a.action == "login"]
+    assert len(logins) == 1 and logins[0].username == "alice" and "admin" in logins[0].detail
+
+
+def test_downloads_are_recorded_without_their_content(seeded):
+    from ui_common import _record_export
+    at = _as(AppTest.from_file(str(APP / "views" / "admin.py"), default_timeout=60), "alice", "admin").run()
+    st.session_state["username"] = "alice"                                      # the callback reads the signed-in user
+    try:
+        _record_export("audit_log.csv", 3)
+    finally:
+        st.session_state.pop("username", None)
+    with session_scope() as s:
+        entries = [a for a in s.scalars(select(AuditLog)) if a.action == "export_downloaded"]
+    assert entries and entries[-1].detail == "audit_log.csv (3 rows)" and entries[-1].username == "alice"

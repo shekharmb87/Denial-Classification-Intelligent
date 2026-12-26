@@ -4,25 +4,24 @@ import io
 
 import pandas as pd
 import streamlit as st
-from sqlalchemy import select
 import ai_admin
 import mapping_panel
 import theme
 from ui_common import csv_download, current_user, require
 
-from denial_agent import config
+from denial_agent import auditing, config
 from denial_agent.auth import users
 from denial_agent.db import repository
-from denial_agent.db.models import AuditLog
 from denial_agent.db.session import session_scope
 from denial_agent.ingestion.schema import PAYER_TYPES
+from denial_agent.review import service as rv
 
 require("admin")
 actor, _role = current_user()
 
 theme.page_banner("admin", "Admin", "Payer rules, provider enrollment, denial categories, branding, users and the audit log.")
-tab_rules, tab_enrol, tab_map, tab_brand, tab_ai, tab_users, tab_audit = st.tabs(
-    ["Payer rules", "Provider enrollment", "Denial categories", "Branding", "AI", "Users", "Audit log"])
+tab_rules, tab_enrol, tab_map, tab_brand, tab_ai, tab_review, tab_users, tab_audit = st.tabs(
+    ["Payer rules", "Provider enrollment", "Denial categories", "Branding", "AI", "Review", "Users", "Audit log"])
 
 # ---- payer rules -------------------------------------------------------------------------
 with tab_rules:
@@ -110,6 +109,20 @@ with tab_brand:
 with tab_ai:
     ai_admin.render(actor)
 
+# ---- review policy -----------------------------------------------------------------------------
+with tab_review:
+    with session_scope() as session:
+        separate = rv.separate_duties(session)
+    st.caption("Steps that draft an appeal or a corrected claim need a reviewer's approval before they can be marked done. "
+               "Reviewers and admins can approve; analysts and admins carry the work out.")
+    with st.form("review_policy"):
+        want = st.checkbox("The person who ran an analysis cannot approve its steps (recommended)", value=separate,
+                           help="A second person looks at every appeal or corrected-claim draft. Turn off only for a team of one.")
+        if st.form_submit_button("Save", type="primary"):
+            with session_scope() as session:
+                rv.set_separate_duties(session, want, actor)
+            st.success("Saved. Separation of duties is now {}.".format("on" if want else "off"))
+
 # ---- users --------------------------------------------------------------------------------
 with tab_users:
     with session_scope() as session:
@@ -156,9 +169,22 @@ with tab_users:
 
 # ---- audit --------------------------------------------------------------------------------
 with tab_audit:
+    st.caption("Every sign-in, upload, run, decision, setting change and download is recorded here. Entries are never edited or "
+               "removed (the database refuses), and downloads record the file name and row count, not the content.")
     with session_scope() as session:
-        entries = session.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(200)).all()
-        log = pd.DataFrame([{"when (UTC)": e.at.strftime("%Y-%m-%d %H:%M:%S"), "user": e.username,
-                             "action": e.action, "detail": e.detail} for e in entries])
-    st.caption("Most recent 200 entries.")
+        all_users, all_actions = auditing.distinct_users(session), auditing.distinct_actions(session)
+    a1, a2, a3, a4 = st.columns([1.2, 1, 1, 1.2])
+    since_until = a1.date_input("Dates", value=(), help="Leave empty for all dates.", key="aud_dates")
+    pick_users = a2.multiselect("User", all_users, key="aud_users")
+    pick_actions = a3.multiselect("Action", all_actions, key="aud_actions")
+    text = a4.text_input("Search the detail", key="aud_text")
+    since = until = None
+    if isinstance(since_until, (tuple, list)) and len(since_until) == 2:
+        since, until = since_until
+    limit = st.select_slider("Rows to show", options=[200, 500, 1000, 5000], value=500, key="aud_limit")
+    with session_scope() as session:
+        log, total = auditing.query(session, pick_users, pick_actions, since, until, text, limit)
+    st.caption("{:,} matching entr{}{}.".format(total, "y" if total == 1 else "ies",
+                                                 "; showing the newest {:,}".format(len(log)) if total > len(log) else ""))
     st.dataframe(log, hide_index=True, width="stretch")
+    csv_download("Download these entries (CSV)", log, "audit_log.csv", key="dl_audit")

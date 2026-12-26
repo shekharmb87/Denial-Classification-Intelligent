@@ -304,6 +304,26 @@ class PriorityItem(Base):
     reasons_json: Mapped[str] = mapped_column(Text)
 
 
+class ReviewDecision(Base):
+    """One human decision about one suggested step. Append-only (a database trigger blocks UPDATE and DELETE): the step's
+    current status is the latest decision, and the whole history stays for audit. Decisions are tied to the analysis run
+    the reviewer was shown."""
+    __tablename__ = "review_decision"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    recommendation_id: Mapped[int] = mapped_column(ForeignKey("recommendation.id"), index=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("analysis_run.id"), index=True)
+    line_id: Mapped[int] = mapped_column(ForeignKey("invoice_line_denial.id"), index=True)
+    action: Mapped[str] = mapped_column(String(14))
+    from_status: Mapped[str] = mapped_column(String(12))
+    to_status: Mapped[str] = mapped_column(String(12))
+    actor: Mapped[str] = mapped_column(String(32))
+    actor_role: Mapped[str] = mapped_column(String(16))
+    comment: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    attested: Mapped[bool] = mapped_column(Boolean, default=False)       # approver confirmed they reviewed the evidence
+    stale_reasons_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)   # what was out of date when they decided
+    decided_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
 class AiOutput(Base):
     """Text written by the AI model. Kept apart from every rule-based table: nothing here feeds back into classification,
     root cause, priority or analytics. `request_json` is exactly what was sent to the model (already de-identified)."""

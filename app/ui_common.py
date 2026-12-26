@@ -69,5 +69,21 @@ def render_report(issues: pd.DataFrame, completeness: pd.DataFrame, mapped: Dict
             st.dataframe(pd.DataFrame(dropped, columns=["your column", "reason"]), hide_index=True, width="stretch")
 
 
+def _record_export(file_name: str, rows: int) -> None:
+    """Runs when someone clicks a download button: note who exported what (never the content). A failure here must not
+    block the download, so it is swallowed."""
+    try:
+        from denial_agent.db import repository
+        from denial_agent.db.session import session_scope
+        with session_scope() as session:
+            repository.audit_export(session, st.session_state.get("username", "unknown"), file_name, rows)
+    except Exception:                                   # noqa: BLE001
+        pass
+
+
+def audited_download(label: str, data, file_name: str, mime: str, rows: int, key: Optional[str] = None) -> None:
+    st.download_button(label, data, file_name=file_name, mime=mime, key=key, on_click=_record_export, args=(file_name, rows))
+
+
 def csv_download(label: str, df: pd.DataFrame, file_name: str, key: Optional[str] = None) -> None:
-    st.download_button(label, to_safe_csv(df), file_name=file_name, mime="text/csv", key=key)
+    audited_download(label, to_safe_csv(df), file_name, "text/csv", len(df), key)

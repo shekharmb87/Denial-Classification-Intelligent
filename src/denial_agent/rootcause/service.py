@@ -189,7 +189,7 @@ def line_detail(session: Session, run_id: int, line_id: int) -> Dict[str, Any]:
         "hypotheses": [{"rule_id": h.rule_id, "id": h.hypothesis_id, "statement": h.statement, "status": h.status,
                         "rank": h.rank, "is_primary": h.is_primary, "evidence": _loads(h.evidence_json),
                         "missing": _loads(h.missing_json)} for h in hyps],
-        "recommendations": [{"seq": r.seq, "action_id": r.action_id, "label": r.label, "detail": r.detail,
+        "recommendations": [{"id": r.id, "seq": r.seq, "action_id": r.action_id, "label": r.label, "detail": r.detail,
                              "owner": r.owner, "kind": r.kind, "draft_only": r.draft_only, "source": r.source,
                              "hypothesis_id": r.hypothesis_id, "rationale": r.rationale,
                              "evidence": _loads(r.evidence_json), "missing": _loads(r.missing_json),

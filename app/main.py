@@ -65,6 +65,10 @@ if role is None:
     authenticator.logout("Sign out", location="main")
     st.stop()
 st.session_state["role"] = role
+if not st.session_state.get("_login_audited"):      # once per browser session, not on every rerun
+    with session_scope() as session:
+        repository.audit(session, username, "login", "role={}".format(role))
+    st.session_state["_login_audited"] = True
 
 with st.sidebar:
     theme.user_card(st.session_state.get("name", username), username, role)
@@ -78,6 +82,7 @@ pages = [
     st.Page("views/classification.py", title="Classification", icon=theme.NAV_ICONS["classify"]),
     st.Page("views/root_cause.py", title="Root cause & actions", icon=theme.NAV_ICONS["rootcause"]),
     st.Page("views/worklist.py", title="Worklist", icon=theme.NAV_ICONS["worklist"]),
+    st.Page("views/review.py", title="Review", icon=theme.NAV_ICONS["review"]),
     st.Page("views/analytics.py", title="Analytics", icon=theme.NAV_ICONS["analytics"]),
     st.Page("views/ai_summary.py", title="Executive summary", icon=theme.NAV_ICONS["summary"]),
 ]

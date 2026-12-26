@@ -17,7 +17,7 @@ columns and diagnosis codes are dropped on upload and reported.
 | M4 Prioritisation + worklist | done |
 | M5 Analytics | done |
 | M6 Claude explanations + executive summary | done |
-| M7 Review workflow + audit | |
+| M7 Review workflow + audit | done |
 | M8 Hardening + docs | |
 
 ## Setup (Windows, Python 3.9+)
@@ -69,10 +69,13 @@ Sign in, then:
 8. **Executive summary** and the **AI** explanation on a line (optional): an admin turns AI on under **Admin > AI**, and an analyst
    then asks for a plain-language explanation of one line or a written summary of the batch.
 
+9. **Review**: a reviewer (or admin) approves, rejects, or asks for more information on each suggested step; an analyst marks a step
+   done once a person has completed it outside the tool. **Admin > Audit log** shows everything that happened.
+
 Set your organisation's name under **Admin → Branding**; it appears in the sidebar logo and on the sign-in screen
 (until then it shows the placeholder "Your Health System").
 
-Roles: `analyst` (upload, classify, run root-cause analysis), `reviewer` (review; used from M7), `admin` (everything + users, payer rules, audit log).
+Roles: `analyst` (upload, classify, run root-cause analysis), `reviewer` (approves or rejects suggested steps), `admin` (everything + users, payer rules, audit log).
 
 ## Tests
 
@@ -176,6 +179,24 @@ How a line is classified:
   was given is flagged on the page so a person verifies it. A refusal or error leaves everything else untouched.
 - Identical requests are answered from the stored text (no second call); *Regenerate* forces a new one. Each generation is in the
   audit log (kind, batch, model, token counts, not the text). Use synthetic data only.
+
+## Review and audit (M7)
+
+- **Nothing is acted on without a person.** Steps that draft an appeal or a corrected claim cannot be marked *done* until a reviewer
+  has approved them. Other steps can be marked done by an analyst directly. "Done" means a person completed the work outside
+  this tool, which never sends, files or appeals anything.
+- **Flow:** pending, then approved / rejected / more information needed; approved steps are marked done with a note; an approval can be
+  withdrawn and a rejection reopened (always with a reason). The exact rules are in `src/denial_agent/review/workflow.py`.
+- **Four eyes.** By default the person who ran an analysis cannot approve its steps, and approving needs a confirmation that the evidence was
+  reviewed. An admin can turn the first rule off for a team of one (**Admin > Review**). Roles are always read from the database.
+- **Decisions are permanent.** Each decision is a new record (who, role, when, why, what was out of date at the time) tied to the analysis run
+  the reviewer saw. A decision made on a step whose screen is out of date, or on an older analysis, is refused rather than overwritten.
+  The decision log can be downloaded.
+- **Audit log.** Sign-ins, uploads, classification and analysis runs, worklists, AI generations, settings, user changes, review
+  decisions and every CSV or Markdown download (file name and row count, not content) are recorded. Admins can filter by date, user and action,
+  search the detail, and export. The database itself refuses to edit or delete audit entries and review decisions (SQLite triggers,
+  also added to existing databases); that protects against mistakes and any code path in the app, not against someone who can edit the
+  database file.
 
 ## Documentation
 

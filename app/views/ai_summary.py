@@ -3,7 +3,7 @@ from __future__ import annotations
 import ai_ui
 import streamlit as st
 import theme
-from ui_common import current_user, require
+from ui_common import audited_download, current_user, require
 
 from denial_agent.ai import client as ai_client
 from denial_agent.ai import redact
@@ -69,5 +69,4 @@ for reason in stale:
     st.warning(reason + " Regenerate it to match the current results.")
 ai_ui.render(v, [("Key findings", "key_findings"), ("Where to focus", "where_to_focus"),
                  ("Risks and caveats", "risks_and_caveats"), ("What this data cannot tell you", "data_gaps")], "headline")
-st.download_button("Download as Markdown", ai.as_markdown(v), file_name="executive_summary.md", mime="text/markdown",
-                   key="dl_ai_summary")
+audited_download("Download as Markdown", ai.as_markdown(v), "executive_summary.md", "text/markdown", 1, key="dl_ai_summary")

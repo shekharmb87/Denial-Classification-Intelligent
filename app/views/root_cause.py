@@ -13,6 +13,7 @@ from denial_agent.auth import users
 from denial_agent.classification import service as classify
 from denial_agent.db import repository
 from denial_agent.db.session import session_scope
+from denial_agent.review import workflow as wf
 from denial_agent.rootcause import model as m
 from denial_agent.rootcause import service as rc
 from denial_agent.rootcause.rules import RuleConfigError, get_ruleset
@@ -202,6 +203,10 @@ with tab_lines:
         st.caption("In order. Each is a suggestion for a person; steps marked *draft only* are never sent by this tool.")
         for rec in detail["recommendations"]:
             st.markdown(theme.action_card(rec["seq"], rec), unsafe_allow_html=True)
+            st.caption("Review: {}{}".format(
+                wf.STATUS_LABELS.get(rec["review_status"], rec["review_status"]),
+                " · a reviewer must approve this before it can be actioned (page Review)"
+                if wf.requires_review(rec["kind"], rec["draft_only"]) and rec["review_status"] != wf.DONE else ""))
             if rec["evidence"]:
                 with st.expander("Evidence behind step {}".format(rec["seq"])):
                     st.markdown(theme.evidence_table(rec["evidence"]), unsafe_allow_html=True)

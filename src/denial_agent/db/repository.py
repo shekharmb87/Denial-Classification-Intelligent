@@ -27,6 +27,11 @@ def audit(session: Session, username: str, action: str, detail: str = "") -> Non
     session.add(AuditLog(username=username, action=action, detail=detail))
 
 
+def audit_export(session: Session, username: str, file_name: str, rows: int) -> None:
+    """Record that a person downloaded data from the app (the file name and row count, never the content)."""
+    audit(session, username, "export_downloaded", "{} ({:,} rows)".format(file_name, rows))
+
+
 # ---- settings -----------------------------------------------------------------------------
 def get_setting(session: Session, key: str, default: Optional[str] = None) -> Optional[str]:
     row = session.get(AppSetting, key)
