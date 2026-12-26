@@ -15,7 +15,7 @@ columns and diagnosis codes are dropped on upload and reported.
 | M2 CARC mapping upload + rule-based classification | done |
 | M3 Root-cause + action rule engine | done |
 | M4 Prioritisation + worklist | done |
-| M5 Analytics | |
+| M5 Analytics | done |
 | M6 Claude explanations + executive summary | |
 | M7 Review workflow + audit | |
 | M8 Hardening + docs | |
@@ -62,6 +62,9 @@ Sign in, then:
 
 6. **Worklist**: build the ranked worklist from the analysis (analyst/admin). Filter by lane, team, payer or category group,
    see why any line ranks where it does, and download it.
+
+7. **Analytics**: filter by denial date, payer or category group and see where the denied dollars are (categories, payers,
+   codes, months) and, once analysed / built, how well the data explains the denials and how much time is left to appeal.
 
 Set your organisation's name under **Admin → Branding**; it appears in the sidebar logo and on the sign-in screen
 (until then it shows the placeholder "Your Health System").
@@ -137,6 +140,18 @@ How a line is classified:
 - Deadlines use the analysis run's as-of date and the same filing/appeal sources as the root-cause page (file first, then
   Payer rules); a line with no known deadline is flagged, never guessed.
 - Each build is stored (analysis run, policy fingerprint). The page warns when the analysis, payer rules or policy changed afterwards.
+
+## Analytics (M5)
+
+- Descriptive only: sums, counts and shares of the batch's own lines, with a table view and CSV download behind every chart.
+  Non-denial adjustments are left out of the denial views and reported separately; lines whose CARC is not in the mapping stay
+  in, labelled "Unmapped / ambiguous", so no dollars disappear between views.
+- The file holds denied lines only, so there is **no denial rate** (no total-claims denominator) and, with no recovery or
+  appeal-outcome data, **nothing about what was or will be recovered**. The page says so.
+- One filter row (denial date, payer, category group) scopes every number and chart on the page.
+- Charts follow one palette: a single blue for single series, the one-hue blue ramp for the payer-by-category grid, thin rounded
+  marks and hairline grid. Charts are built in `app/charts.py`; the aggregations are in `src/denial_agent/analytics/metrics.py`.
+- Cause and deadline views read the latest root-cause analysis and worklist and warn when they are out of date.
 
 ## Documentation
 

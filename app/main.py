@@ -78,6 +78,7 @@ pages = [
     st.Page("views/classification.py", title="Classification", icon=theme.NAV_ICONS["classify"]),
     st.Page("views/root_cause.py", title="Root cause & actions", icon=theme.NAV_ICONS["rootcause"]),
     st.Page("views/worklist.py", title="Worklist", icon=theme.NAV_ICONS["worklist"]),
+    st.Page("views/analytics.py", title="Analytics", icon=theme.NAV_ICONS["analytics"]),
 ]
 if users.can(role, "admin"):
     pages.append(st.Page("views/admin.py", title="Admin", icon=theme.NAV_ICONS["admin"]))

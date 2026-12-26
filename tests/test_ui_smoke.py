@@ -535,3 +535,94 @@ def test_worklist_page_reports_a_broken_policy_instead_of_crashing(seeded, monke
     at = _wl_page().run()
     assert not at.exception, at.exception
     assert "policy file has a problem" in _text(at)
+
+
+# ---- analytics page --------------------------------------------------------------------------------------
+def _an_page(user="ana", role="analyst"):
+    return _as(AppTest.from_file(str(APP / "views" / "analytics.py"), default_timeout=90), user, role)
+
+
+def _charts(at):
+    return [e for e in at.main if getattr(e, "type", "") in ("vega_lite_chart", "arrow_vega_lite_chart")]
+
+
+def test_analytics_page_handles_no_batches(seeded):
+    at = _an_page().run()
+    assert not at.exception, at.exception
+    assert "No batches loaded yet" in _text(at)
+
+
+def test_analytics_page_before_classification_warns_and_still_renders(seeded):
+    _classification_setup([base_row(carc="197"), base_row(invoice_number="INV2", carc="50")], RC_MAPPING)
+    at = _an_page().run()
+    assert not at.exception, at.exception
+    assert any("not classified yet" in w.value for w in at.warning)
+    assert {m.label: m.value for m in at.metric}["Denial lines"] == "2"
+
+
+def test_analytics_page_shows_totals_scope_notes_and_table_twins(seeded):
+    _worklist_setup()
+    at = _an_page().run()
+    assert not at.exception, at.exception
+    metrics_ = {m.label: m.value for m in at.metric}
+    assert metrics_["Denial lines"] == "3" and metrics_["Invoices"] == "3" and metrics_["Payers"] == "1"
+    assert metrics_["Outstanding $"] == "$1,100"                       # 100 + 900 + 100; the CARC 45 line is an adjustment
+    assert any("non-denial adjustment" in c.value for c in at.caption)
+    assert any("not in the active mapping" in c.value for c in at.caption)
+    assert any("no denial *rate*" in c.value for c in at.caption)      # the scope statement is on the page
+    assert [t.label for t in at.tabs] == ["Categories", "Payers", "Codes", "Over time", "Causes & deadlines"]
+    assert len(_charts(at)) >= 6
+    labels = [e.label for e in at.expander]
+    assert "Table view: category groups" in labels and "Table view: payers" in labels and "Table view: top codes" in labels
+
+
+def test_analytics_filters_scope_every_number(seeded):
+    _worklist_setup()
+    at = _an_page().run()
+    group = next(w for w in at.multiselect if w.label == "Category group")
+    group.select("Authorization").run()
+    assert not at.exception, at.exception
+    metrics_ = {m.label: m.value for m in at.metric}
+    assert metrics_["Denial lines"] == "2" and metrics_["Outstanding $"] == "$1,000"
+    group.unselect("Authorization").run()
+    payer = next(w for w in at.multiselect if w.label == "Payer")
+    payer.select("Payer Alpha").run()
+    assert {m.label: m.value for m in at.metric}["Denial lines"] == "3"
+
+
+def test_analytics_filter_with_no_matches_says_so(seeded):
+    _worklist_setup()
+    at = _an_page().run()
+    next(w for w in at.multiselect if w.label == "Category group").select("Contractual Adjustment").run()
+    assert not at.exception, at.exception
+    assert any("No denial lines match" in i.value for i in at.info)
+
+
+def test_analytics_cause_tab_prompts_for_analysis_and_worklist(seeded):
+    _classification_setup([base_row(carc="197")], RC_MAPPING)
+    from denial_agent.classification import service as classification_service
+    with session_scope() as s:
+        classification_service.classify_batch(s, 1, "ana")
+    at = _an_page().run()
+    assert not at.exception, at.exception
+    infos = " ".join(i.value for i in at.info)
+    assert "has not been analysed yet" in infos and "Build the worklist" in infos
+
+
+def test_analytics_page_shows_cause_evidence_and_deadline_exposure_when_built(seeded):
+    from denial_agent.prioritization import service as pz_service
+    batch_id = _worklist_setup()
+    with session_scope() as s:
+        pz_service.build_worklist(s, batch_id, "ana")
+    at = _an_page().run()
+    assert not at.exception, at.exception
+    labels = [e.label for e in at.expander]
+    assert "Table view: time left to appeal" in labels and "Table view: most likely causes" in labels
+    assert not any("re-run" in w.value for w in at.warning)
+
+
+def test_analytics_page_is_readable_by_reviewers(seeded):
+    _worklist_setup()
+    at = _an_page("rev", "reviewer").run()
+    assert not at.exception, at.exception
+    assert {m.label for m in at.metric} >= {"Denial lines", "Outstanding $"}
