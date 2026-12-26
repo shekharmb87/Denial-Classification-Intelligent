@@ -16,7 +16,7 @@ columns and diagnosis codes are dropped on upload and reported.
 | M3 Root-cause + action rule engine | done |
 | M4 Prioritisation + worklist | done |
 | M5 Analytics | done |
-| M6 Claude explanations + executive summary | |
+| M6 Claude explanations + executive summary | done |
 | M7 Review workflow + audit | |
 | M8 Hardening + docs | |
 
@@ -65,6 +65,9 @@ Sign in, then:
 
 7. **Analytics**: filter by denial date, payer or category group and see where the denied dollars are (categories, payers,
    codes, months) and, once analysed / built, how well the data explains the denials and how much time is left to appeal.
+
+8. **Executive summary** and the **AI** explanation on a line (optional): an admin turns AI on under **Admin > AI**, and an analyst
+   then asks for a plain-language explanation of one line or a written summary of the batch.
 
 Set your organisation's name under **Admin → Branding**; it appears in the sidebar logo and on the sign-in screen
 (until then it shows the placeholder "Your Health System").
@@ -152,6 +155,27 @@ How a line is classified:
 - Charts follow one palette: a single blue for single series, the one-hue blue ramp for the payer-by-category grid, thin rounded
   marks and hairline grid. Charts are built in `app/charts.py`; the aggregations are in `src/denial_agent/analytics/metrics.py`.
 - Cause and deadline views read the latest root-cause analysis and worklist and warn when they are out of date.
+
+## AI explanations (M6, optional)
+
+- **Off by default.** Nothing is sent anywhere until an admin switches it on under **Admin > AI**, and an API key is configured:
+  put `ANTHROPIC_API_KEY=...` in a `.env` file in the project folder (it is git-ignored), or sign in with `ant auth login`.
+  The model is `claude-opus-5-5`; set `DENIAL_AI_MODEL` to change it. (The `anthropic` package is pinned below 1.0 because 1.x
+  needs Python 3.10+.)
+- **The AI only writes words.** It receives a minimised, de-identified copy of the rule-based results and explains them. It does not
+  classify, choose causes, rank, or change a step, and nothing it writes feeds back into any result. Its text is stored in its own
+  table, shown in a box labelled *AI-generated*, and flagged as out of date when the analysis or worklist is re-run.
+- **What is sent:** for a line, its CARC/RARC and category, procedure code, payer *type*, outstanding balance and the rule engine's
+  hypotheses, evidence, missing information and steps. For a summary, totals and top-N tables with payers replaced by placeholders
+  (PAYER_01, ...). Each page has a "What would be sent to the model" panel showing the exact text.
+- **What is never sent:** invoice, payer-claim, NPI and authorization numbers, exact dates, free-text remarks and notes, real payer
+  names, your provider name. Dates are scrubbed from the text, and a final check refuses to send (and says so) if any identifier from
+  the batch appears in a request.
+- **Guardrails in the instructions:** use only the data given; never state a cause as established; never state payer policy, limits
+  or the chance of recovery; never say to submit anything; quote numbers exactly. Any number in the AI text that is not in the data it
+  was given is flagged on the page so a person verifies it. A refusal or error leaves everything else untouched.
+- Identical requests are answered from the stored text (no second call); *Regenerate* forces a new one. Each generation is in the
+  audit log (kind, batch, model, token counts, not the text). Use synthetic data only.
 
 ## Documentation
 

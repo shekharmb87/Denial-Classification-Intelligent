@@ -24,6 +24,10 @@ APP_NAME = "Denial Intelligence"
 DEFAULT_PROVIDER_NAME = "Your Health System"   # placeholder until an admin sets the real name
 MAX_PROVIDER_NAME_LEN = 80
 
+# AI explanations (M6). Off until an admin turns it on; credentials come from ANTHROPIC_API_KEY / .env or `ant auth login`.
+AI_MODEL = os.environ.get("DENIAL_AI_MODEL", "claude-opus-5-5")
+AI_SETTING_KEY = "ai_enabled"
+
 
 def db_path() -> Path:
     raw = os.environ.get("DENIAL_DB_PATH")

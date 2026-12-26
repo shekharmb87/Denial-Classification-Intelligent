@@ -5,6 +5,7 @@ import io
 import pandas as pd
 import streamlit as st
 from sqlalchemy import select
+import ai_admin
 import mapping_panel
 import theme
 from ui_common import csv_download, current_user, require
@@ -20,8 +21,8 @@ require("admin")
 actor, _role = current_user()
 
 theme.page_banner("admin", "Admin", "Payer rules, provider enrollment, denial categories, branding, users and the audit log.")
-tab_rules, tab_enrol, tab_map, tab_brand, tab_users, tab_audit = st.tabs(
-    ["Payer rules", "Provider enrollment", "Denial categories", "Branding", "Users", "Audit log"])
+tab_rules, tab_enrol, tab_map, tab_brand, tab_ai, tab_users, tab_audit = st.tabs(
+    ["Payer rules", "Provider enrollment", "Denial categories", "Branding", "AI", "Users", "Audit log"])
 
 # ---- payer rules -------------------------------------------------------------------------
 with tab_rules:
@@ -104,6 +105,10 @@ with tab_brand:
                 st.success("Saved. The new name shows on the next page load.")
             except ValueError as exc:
                 st.error(str(exc))
+
+# ---- AI explanations -------------------------------------------------------------------------
+with tab_ai:
+    ai_admin.render(actor)
 
 # ---- users --------------------------------------------------------------------------------
 with tab_users:

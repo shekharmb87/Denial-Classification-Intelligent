@@ -36,6 +36,7 @@ _ICONS = {
                  '<path d="M12 7.2v4.3M12 11.5l-5.2 5.4M12 11.5l5.2 5.4"/>',
     "worklist": '<path d="M4 6h2M4 12h2M4 18h2M10 6h10M10 12h10M10 18h10"/><path d="M3.5 6.2l.8.8 1.4-1.6"/>',
     "analytics": '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+    "summary": '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h7M9 16h7"/>',
     "people": '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 5.2a3.2 3.2 0 0 1 0 5.6M18 14.4c1.8.8 3 2.5 3 4.6"/>',
 }
 
@@ -43,7 +44,7 @@ NAV_ICONS = {  # Streamlit's built-in Material Symbols for sidebar navigation
     "upload": ":material/upload_file:", "quality": ":material/fact_check:",
     "classify": ":material/category:", "admin": ":material/admin_panel_settings:",
     "rootcause": ":material/troubleshoot:", "worklist": ":material/checklist:",
-    "analytics": ":material/bar_chart:",
+    "analytics": ":material/bar_chart:", "summary": ":material/summarize:",
 }
 
 _ECG_PATH = "M0 30 H46 L54 30 L60 12 L70 52 L80 22 L86 30 H150 L158 30 L164 8 L174 56 L184 20 L190 30 H260"

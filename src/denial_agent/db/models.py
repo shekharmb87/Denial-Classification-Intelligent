@@ -304,6 +304,28 @@ class PriorityItem(Base):
     reasons_json: Mapped[str] = mapped_column(Text)
 
 
+class AiOutput(Base):
+    """Text written by the AI model. Kept apart from every rule-based table: nothing here feeds back into classification,
+    root cause, priority or analytics. `request_json` is exactly what was sent to the model (already de-identified)."""
+    __tablename__ = "ai_output"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(24), index=True)            # line_explanation | executive_summary
+    batch_id: Mapped[int] = mapped_column(ForeignKey("upload_batch.id"), index=True)
+    line_id: Mapped[Optional[int]] = mapped_column(ForeignKey("invoice_line_denial.id"), nullable=True, index=True)
+    analysis_run_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    priority_run_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    model_requested: Mapped[str] = mapped_column(String(60))
+    model_served: Mapped[Optional[str]] = mapped_column(String(60), nullable=True)
+    prompt_version: Mapped[str] = mapped_column(String(12))
+    input_hash: Mapped[str] = mapped_column(String(64), index=True)
+    request_json: Mapped[str] = mapped_column(Text)
+    output_json: Mapped[str] = mapped_column(Text)
+    ungrounded_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)   # numbers in the output not found in the input
+    usage_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str] = mapped_column(String(32))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class AppSetting(Base):
     """Small key/value store for admin-editable settings (e.g. the provider name shown in the header)."""
     __tablename__ = "app_setting"

@@ -16,6 +16,7 @@ dependencies = [
     "streamlit-authenticator>=0.4",
     "bcrypt>=4.0",
     "python-dotenv>=1.0",
+    "anthropic>=0.125,<1",      # 1.x needs Python 3.10+; this project supports 3.9
 ]
 
 [project.optional-dependencies]

@@ -94,7 +94,7 @@ def test_upload_page_blocks_reviewers(seeded):
 def test_admin_page_renders_for_admin(seeded):
     at = _as(AppTest.from_file(str(APP / "views" / "admin.py"), default_timeout=30), "alice", "admin").run()
     assert not at.exception
-    assert [t.label for t in at.tabs] == ["Payer rules", "Provider enrollment", "Denial categories", "Branding", "Users", "Audit log"]
+    assert [t.label for t in at.tabs] == ["Payer rules", "Provider enrollment", "Denial categories", "Branding", "AI", "Users", "Audit log"]
 
 
 # ---- upload -> commit -> data quality -----------------------------------------------------------------
@@ -626,3 +626,142 @@ def test_analytics_page_is_readable_by_reviewers(seeded):
     at = _an_page("rev", "reviewer").run()
     assert not at.exception, at.exception
     assert {m.label for m in at.metric} >= {"Denial lines", "Outstanding $"}
+
+
+# ---- AI explanations (a fake client stands in for the API; nothing here is sent anywhere) -----------------------------
+def _ai_page(name="ai_summary.py", user="ana", role="analyst"):
+    return _as(AppTest.from_file(str(APP / "views" / name), default_timeout=90), user, role)
+
+
+def _ai_on():
+    from denial_agent.ai import service as ai_service
+    with session_scope() as s:
+        ai_service.set_enabled(s, True, "alice")
+
+
+def _fake_api(monkeypatch, **kw):
+    from denial_agent.ai import client as ai_client_module
+    from test_ai import FakeClient
+    fake = FakeClient(**kw)
+    monkeypatch.setattr(ai_client_module, "make_client", lambda: fake)
+    return fake
+
+
+def test_admin_ai_tab_switches_ai_on_and_off_and_is_audited(seeded):
+    from denial_agent.ai import service as ai_service
+    at = _as(AppTest.from_file(str(APP / "views" / "admin.py"), default_timeout=60), "alice", "admin").run()
+    assert not at.exception, at.exception
+    assert "AI" in [t.label for t in at.tabs]
+    assert any("AI explanations are OFF" in m.value for m in at.markdown)
+    box = next(c for c in at.checkbox if c.label.startswith("Allow AI explanations"))
+    box.check()
+    next(b for b in at.button if b.label == "Save").click().run()
+    assert not at.exception, at.exception
+    with session_scope() as s:
+        assert ai_service.is_enabled(s) is True
+        assert "setting_changed" in [a.action for a in s.scalars(select(AuditLog))]
+
+
+def test_admin_ai_tab_says_what_is_and_is_not_sent(seeded):
+    at = _as(AppTest.from_file(str(APP / "views" / "admin.py"), default_timeout=60), "alice", "admin").run()
+    text = _text(at)
+    assert "What is sent to the model" in text and "What is never sent" in text
+    assert "Invoice, payer-claim, NPI and authorization numbers" in text
+
+
+def test_summary_page_is_off_by_default_and_offers_no_generate_button(seeded):
+    _worklist_setup()
+    at = _ai_page().run()
+    assert not at.exception, at.exception
+    assert any("switched off" in i.value for i in at.info)
+    assert not any("summary" in b.label.lower() for b in at.button)
+
+
+def test_summary_page_generates_labels_and_offers_a_download(seeded, monkeypatch):
+    from denial_agent.prioritization import service as pz_service
+    batch_id = _worklist_setup()
+    with session_scope() as s:
+        pz_service.build_worklist(s, batch_id, "ana")
+    _ai_on()
+    fake = _fake_api(monkeypatch)
+    at = _ai_page().run()
+    assert not at.exception, at.exception
+    assert "What would be sent to the model" in [e.label for e in at.expander]
+    next(b for b in at.button if b.label == "Write the executive summary").click().run()
+    assert not at.exception, at.exception
+    assert len(fake.calls) == 1
+    text = " ".join(e.value for e in at.markdown) + " ".join(c.value for c in at.caption)
+    assert "Authorization is the largest group" in text and "AI-generated text" in text
+    assert "Payer Alpha has the most denied dollars" in text                       # placeholder put back for the reader
+    assert any(b.label == "Regenerate summary" for b in at.button)
+    assert at.get("download_button")
+
+
+def test_summary_page_warns_about_figures_the_model_invented(seeded, monkeypatch):
+    batch_id = _worklist_setup()
+    _ai_on()
+    _fake_api(monkeypatch, summary={"headline": "About $77,777 is at stake.", "key_findings": [], "where_to_focus": [],
+                                    "risks_and_caveats": [], "data_gaps": []})
+    at = _ai_page().run()
+    next(b for b in at.button if b.label == "Write the executive summary").click().run()
+    assert not at.exception, at.exception
+    assert any("not found in the data given to the model" in w.value and "77777" in w.value for w in at.warning)
+
+
+def test_summary_page_shows_a_refusal_without_crashing_and_keeps_rule_results(seeded, monkeypatch):
+    _worklist_setup()
+    _ai_on()
+    _fake_api(monkeypatch, stop_reason="refusal", content=[])
+    at = _ai_page().run()
+    next(b for b in at.button if b.label == "Write the executive summary").click().run()
+    assert not at.exception, at.exception
+    assert any("declined" in w.value for w in at.warning)
+
+
+def test_summary_page_reports_missing_credentials_in_plain_words(seeded, monkeypatch):
+    from denial_agent.ai import client as ai_client_module
+    _worklist_setup()
+    _ai_on()
+
+    def no_key():
+        raise ai_client_module.AiUnavailable("The Claude client could not be set up: no credentials")
+    monkeypatch.setattr(ai_client_module, "make_client", no_key)
+    at = _ai_page().run()
+    next(b for b in at.button if b.label == "Write the executive summary").click().run()
+    assert not at.exception, at.exception
+    assert any("no credentials" in i.value for i in at.info)
+
+
+def test_reviewers_can_read_a_summary_but_not_generate_one(seeded, monkeypatch):
+    batch_id = _worklist_setup()
+    _ai_on()
+    from denial_agent.ai import service as ai_service
+    with session_scope() as s:
+        ai_service.executive_summary(s, batch_id, "ana", client=_fake_api(monkeypatch))
+    at = _ai_page(user="rev", role="reviewer").run()
+    assert not at.exception, at.exception
+    assert not any("summary" in b.label.lower() and b.label != "Download as Markdown" for b in at.button)
+    assert any("can read summaries but not generate" in c.value for c in at.caption)
+    assert "Authorization is the largest group" in " ".join(e.value for e in at.markdown)
+
+
+def test_root_cause_line_panel_is_off_until_enabled_then_explains_one_line(seeded, monkeypatch):
+    _root_cause_setup()
+    at = _rc_page().run()
+    next(b for b in at.button if b.label == "Run root-cause analysis").click().run()
+    assert any("Off. An admin can turn on AI explanations" in c.value for c in at.caption)
+    assert not any(b.label.startswith("Explain this line") for b in at.button)
+    _ai_on()
+    fake = _fake_api(monkeypatch)
+    at = _rc_page().run()
+    assert not at.exception, at.exception
+    assert "What would be sent to the model" in [e.label for e in at.expander]
+    next(b for b in at.button if b.label == "Explain this line in plain language").click().run()
+    assert not at.exception, at.exception
+    assert len(fake.calls) == 1
+    body = " ".join(e.value for e in at.markdown) + " ".join(c.value for c in at.caption)
+    assert "no authorization number" in body and "AI-generated text" in body
+    assert "A123" not in json.dumps(fake.calls[0]["messages"])                     # the authorization number never leaves
+
+
+import json  # noqa: E402

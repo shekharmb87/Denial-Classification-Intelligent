@@ -5,6 +5,7 @@ import html
 
 import pandas as pd
 import streamlit as st
+import ai_ui
 import theme
 from ui_common import csv_download, current_user, require
 
@@ -204,6 +205,9 @@ with tab_lines:
             if rec["evidence"]:
                 with st.expander("Evidence behind step {}".format(rec["seq"])):
                     st.markdown(theme.evidence_table(rec["evidence"]), unsafe_allow_html=True)
+
+        st.divider()
+        ai_ui.line_panel(batch_id, int(line_id), username, role)
 
 with tab_miss:
     if missing.empty:
