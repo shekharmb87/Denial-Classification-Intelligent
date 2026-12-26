@@ -1,0 +1,33 @@
+# Timely filing. The limit is NEVER assumed: it comes from the claim file's own deadline or from
+# the payer rule table that the RCM SME maintains. No limit -> "insufficient evidence".
+rule_id: TIMELY
+title: Timely filing
+applies_to:
+  category_group: [Timely Filing]
+hypotheses:
+  - id: TF-LATE
+    statement: The claim was submitted after the timely-filing deadline.
+    requires: [filing_deadline, days_dos_to_submission]
+    supports:
+      - {key: submitted_after_limit, op: "true", label: Claim was submitted after the filing deadline}
+    context:
+      - {key: days_dos_to_submission, label: Days from service to submission}
+      - {key: filing_limit_days, label: Filing limit (days)}
+      - {key: filing_limit_source, label: Where the limit came from}
+      - {key: claim_frequency_code, label: Claim frequency code}
+    not_in_file: [Proof of an earlier timely submission (clearinghouse or payer acknowledgement)]
+    actions: [GATHER_FILING_PROOF, DRAFT_TIMELY_APPEAL, REVIEW_WRITE_OFF]
+    actions_insufficient: [CONFIRM_FILING_LIMIT]
+  - id: TF-IN-TIME
+    statement: The claim looks to have been submitted within the filing deadline, so the denial may be a payer error or turn on an earlier submission.
+    requires: [filing_deadline, days_dos_to_submission]
+    conflicts:
+      - {key: submitted_after_limit, op: "true", label: Claim was submitted after the filing deadline}
+    context:
+      - {key: days_dos_to_submission, label: Days from service to submission}
+      - {key: filing_limit_days, label: Filing limit (days)}
+      - {key: filing_limit_source, label: Where the limit came from}
+      - {key: claim_frequency_code, label: Claim frequency code}
+    not_in_file: [The payer's own received date for the claim]
+    actions: [GATHER_FILING_PROOF, DRAFT_TIMELY_APPEAL]
+    actions_insufficient: [CONFIRM_FILING_LIMIT]

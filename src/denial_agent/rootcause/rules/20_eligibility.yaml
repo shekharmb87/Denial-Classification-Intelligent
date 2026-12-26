@@ -1,0 +1,26 @@
+rule_id: ELIG
+title: Eligibility
+applies_to:
+  category_group: [Eligibility]
+hypotheses:
+  - id: ELIG-COVERAGE-INACTIVE
+    statement: Coverage was not active on the date of service.
+    supports:
+      - {key: coverage_active_flag, op: eq, value: "N", label: Coverage was recorded as not active}
+    context:
+      - {key: eligibility_verified_flag, label: Eligibility verified flag}
+    actions: [REVERIFY_ELIGIBILITY, FIND_OTHER_COVERAGE]
+  - id: ELIG-NOT-VERIFIED
+    statement: Eligibility was not verified before the service, so a coverage problem went unnoticed.
+    supports:
+      - {key: eligibility_verified_flag, op: eq, value: "N", label: Eligibility was recorded as not verified}
+    actions: [REVERIFY_ELIGIBILITY]
+  - id: ELIG-PAYER-DATA-DIFFERS
+    statement: Our records show active coverage, but the payer's record differs (member ID, plan or effective dates may not match).
+    conflicts:
+      - {key: coverage_active_flag, op: eq, value: "N", label: Our own record shows coverage not active}
+    context:
+      - {key: coverage_active_flag, label: Coverage active flag}
+      - {key: eligibility_verified_flag, label: Eligibility verified flag}
+    not_in_file: [The payer's eligibility response and the member ID it holds]
+    actions: [COMPARE_COVERAGE_RECORDS, REVERIFY_ELIGIBILITY]

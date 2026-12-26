@@ -40,6 +40,19 @@ def payer_rules_sample() -> pd.DataFrame:
           "source_note": "SYNTHETIC placeholder - not real payer policy"} for n, t, tf, ap in SYNTHETIC_PAYERS])
 
 
+def enrollment_sample(claims: pd.DataFrame, drop_every: int = 12) -> pd.DataFrame:
+    """A SYNTHETIC enrollment list built from the NPIs in `claims`: every payer/NPI pair seen, except every
+    `drop_every`-th one, so a demo shows both enrolled and not-enrolled providers. Not real enrollment data."""
+    seen = []
+    for payer, rendering, billing in claims[["payer_name", "rendering_npi", "billing_npi"]].itertuples(index=False):
+        for npi in (rendering, billing):
+            if npi and (payer, npi) not in seen:
+                seen.append((payer, npi))
+    kept = [pair for i, pair in enumerate(seen, start=1) if not (drop_every and i % drop_every == 0)]
+    return pd.DataFrame([{"payer_name": p, "npi": n, "note": "SYNTHETIC placeholder - not real enrollment data"}
+                         for p, n in kept], columns=["payer_name", "npi", "note"])
+
+
 def _npi(rng: random.Random) -> str:
     base = str(rng.choice([1, 2])) + "".join(str(rng.randint(0, 9)) for _ in range(8))
     for check in range(10):
@@ -107,7 +120,7 @@ def _med_necessity(h, rng, payer):
 
 def _cob_blank(h, rng, payer):
     h["prior_payer_paid"] = ""
-    return "CO", "22", "", "COB denial with no prior-payer data: insufficient evidence to establish cause."
+    return "CO", "22", "", "COB denial with no prior-payer payment on the claim: possible that the primary payer was never billed; cannot be confirmed from this file."
 
 
 def _cob_prior_paid(h, rng, payer):

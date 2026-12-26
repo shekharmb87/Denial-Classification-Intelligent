@@ -1,0 +1,12 @@
+rule_id: BENEFITS
+title: Coverage and benefits
+applies_to:
+  category_group: [Coverage & Benefits]
+hypotheses:
+  - id: BEN-NOT-COVERED
+    statement: The service may not be a covered benefit under the member's plan, or a benefit limit may have been reached.
+    context:
+      - {key: payer_type, label: Payer type}
+      - {key: coverage_active_flag, label: Coverage active flag}
+    not_in_file: [The plan's benefit schedule and remaining limits]
+    actions: [CHECK_BENEFITS, VERIFY_WITH_PAYER]

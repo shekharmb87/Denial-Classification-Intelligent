@@ -1,0 +1,34 @@
+# Duplicates. A denial file holds only DENIED claims, so the original (usually paid) claim is normally not in it:
+# not finding a twin proves nothing, and each resubmission can get its own payer claim number, so differing
+# numbers prove nothing either. A shared payer claim number between two invoices in the file is the one
+# patient-free signal that can corroborate a duplicate. Same payer + service date + CPT is context only.
+rule_id: DUPLICATE
+title: Duplicate claim
+applies_to:
+  category_group: [Duplicate]
+hypotheses:
+  - id: DUP-SAME-CLAIM-NUMBER
+    statement: The same claim appears to have been submitted twice - another invoice in this file carries the same payer claim number.
+    supports:
+      - {key: duplicate_claim_number_matches, op: gt, value: 0, label: Another invoice in this file has the same payer claim number}
+    context:
+      - {key: payer_claim_number, label: Payer claim number}
+      - {key: claim_frequency_code, label: Claim frequency code}
+    not_in_file: [The original claim and its status]
+    actions: [CHECK_ORIGINAL_CLAIM, CLOSE_TRUE_DUPLICATE]
+  - id: DUP-TRUE-DUPLICATE
+    statement: The claim may be a true duplicate of one submitted earlier (possibly a paid claim that is not in this file), in which case no appeal is needed.
+    context:
+      - {key: possible_duplicate_count, label: "Other invoices in this file with the same payer, service date and CPT"}
+      - {key: claim_frequency_code, label: Claim frequency code}
+    not_in_file: [The original claim and its status, Patient identity (excluded by policy)]
+    actions: [CHECK_ORIGINAL_CLAIM, CLOSE_TRUE_DUPLICATE]
+  - id: DUP-SEPARATE-SERVICE
+    statement: The service may be distinct from the earlier claim (for example a repeated service on the same day) and was treated as a duplicate.
+    conflicts:
+      - {key: duplicate_claim_number_matches, op: gt, value: 0, label: Another invoice in this file has the same payer claim number}
+    context:
+      - {key: possible_duplicate_count, label: "Other invoices in this file with the same payer, service date and CPT"}
+      - {key: modifiers, label: Modifier(s) on this line}
+    not_in_file: [The original claim and the documentation of a separate service]
+    actions: [CHECK_ORIGINAL_CLAIM, DRAFT_SEPARATE_SERVICE_APPEAL]

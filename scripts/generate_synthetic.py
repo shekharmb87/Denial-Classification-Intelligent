@@ -28,6 +28,7 @@ def main() -> None:
     messy.to_csv(out / "denials_messy.csv", index=False)
     truth.to_csv(out / "truth.csv", index=False)
     synthetic.payer_rules_sample().to_csv(out / "payer_rules_sample.csv", index=False)
+    synthetic.enrollment_sample(clean).to_csv(out / "provider_enrollment_sample.csv", index=False)
     (out / "messy_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
     print("Wrote {} rows / {} invoices (clean) and {} rows (messy) to {}".format(

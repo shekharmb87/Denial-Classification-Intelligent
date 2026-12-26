@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pandas as pd
 import streamlit as st
+import theme
 from ui_common import csv_download, current_user, require
 
 from denial_agent.auth import users
@@ -13,7 +14,7 @@ from denial_agent.reference import service as reference
 require("view")
 username, role = current_user()
 
-st.title("Denial classification")
+theme.page_banner("classify", "Denial classification", "Rule-based labels for every denial line, with non-denials and missing rules called out.")
 st.caption("Rule-based: each line's CARC (narrowed by group code / RARC when your mapping has such rows; a RARC rule always "
            "beats the generic CARC row) is looked up in your active mapping. A category labels the **denial code**; it is not "
            "a root cause. Codes missing from the mapping are shown as Unmapped, never guessed.")
@@ -74,9 +75,9 @@ c1.metric("Lines", "{:,}".format(len(df)))
 c2.metric("Denials", "{:,}".format(int(denial.sum())), help="Mapped lines not flagged Is Denial = N.")
 c3.metric("Non-denials", "{:,}".format(int(non_denial.sum())),
           help="Adjustments your mapping flags as not a denial (for example deductible, coinsurance, copay, capitation, contractual).")
-c4.metric("Unmapped / ambiguous", "{:,}".format(int(gap.sum())),
+c4.metric("Needs mapping", "{:,}".format(int(gap.sum())),
           help="Unmapped: code not in the mapping. Ambiguous: equally specific rows disagree.")
-c5.metric("Generic CARC, RARC rule needed", "{:,}".format(int(needs_rarc.sum())),
+c5.metric("RARC rule needed", "{:,}".format(int(needs_rarc.sum())),
           help="A generic CARC (e.g. 16) carried a RARC but no CARC+RARC rule exists, so the line only got the generic category.")
 if gap.any():
     st.warning("${:,.2f} outstanding sits on unmapped/ambiguous lines. See the 'Needs mapping' tab.".format(

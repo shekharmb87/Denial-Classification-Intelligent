@@ -1,0 +1,20 @@
+rule_id: MODIFIER
+title: Modifier problems
+applies_to:
+  category_group: [Coding]
+  carc: ["4", "182"]
+hypotheses:
+  - id: MOD-MISSING
+    statement: A required modifier may be missing (the line has no modifier). Whether this procedure needs one still has to be checked against the documentation.
+    supports:
+      - {key: modifiers, op: absent, label: No modifier on the line}
+    not_in_file: [Whether this procedure and payer require a modifier]
+    actions: [REVIEW_MODIFIER, DRAFT_CORRECTED_CLAIM]
+  - id: MOD-INCONSISTENT
+    statement: A modifier on the line may be invalid or inconsistent with the procedure or the date of service.
+    supports:
+      - {key: modifiers, op: present, label: A modifier is on the line}
+    context:
+      - {key: modifiers, label: Modifier(s) on the line}
+    not_in_file: [The payer's modifier rules for this procedure]
+    actions: [REVIEW_MODIFIER, DRAFT_CORRECTED_CLAIM]

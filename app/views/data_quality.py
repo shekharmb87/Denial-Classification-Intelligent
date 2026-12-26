@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pandas as pd
 import streamlit as st
+import theme
 from ui_common import render_report, require
 
 from denial_agent.db import repository
@@ -9,7 +10,7 @@ from denial_agent.db.session import session_scope
 
 require("view")
 
-st.title("Data quality")
+theme.page_banner("quality", "Data quality", "Validation results, missing information and loaded lines for each uploaded batch.")
 
 with session_scope() as session:
     batches = repository.list_batches(session)

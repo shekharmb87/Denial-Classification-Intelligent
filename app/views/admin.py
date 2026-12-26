@@ -6,7 +6,8 @@ import pandas as pd
 import streamlit as st
 from sqlalchemy import select
 import mapping_panel
-from ui_common import current_user, require
+import theme
+from ui_common import csv_download, current_user, require
 
 from denial_agent import config
 from denial_agent.auth import users
@@ -18,8 +19,9 @@ from denial_agent.ingestion.schema import PAYER_TYPES
 require("admin")
 actor, _role = current_user()
 
-st.title("Admin")
-tab_rules, tab_map, tab_users, tab_audit = st.tabs(["Payer rules", "Denial categories", "Users", "Audit log"])
+theme.page_banner("admin", "Admin", "Payer rules, provider enrollment, denial categories, branding, users and the audit log.")
+tab_rules, tab_enrol, tab_map, tab_brand, tab_users, tab_audit = st.tabs(
+    ["Payer rules", "Provider enrollment", "Denial categories", "Branding", "Users", "Audit log"])
 
 # ---- payer rules -------------------------------------------------------------------------
 with tab_rules:
@@ -57,9 +59,51 @@ with tab_rules:
         except (ValueError, pd.errors.ParserError) as exc:
             st.error(str(exc))
 
+# ---- provider enrollment -------------------------------------------------------------------
+with tab_enrol:
+    st.caption("Which provider NPIs are enrolled / credentialed with which payer, **supplied by you**. Credentialing denials are "
+               "judged against this list only, and only for payers that appear in it: a provider missing from a payer with no "
+               "list here is treated as unknown, never as not enrolled. Provider data only; no patient information.")
+    with session_scope() as session:
+        enrolled = repository.provider_enrollment_df(session)
+    if enrolled.empty:
+        st.info("No enrollment list loaded. Credentialing denials will show enrollment as unknown.")
+    else:
+        per_payer = enrolled.groupby("payer_name").size().reset_index(name="enrolled NPIs")
+        st.dataframe(per_payer, hide_index=True, width="stretch")
+        csv_download("Download the current list (CSV)", enrolled, "provider_enrollment.csv", key="dl_enrol")
+    st.markdown("**Replace the list from a CSV** (columns: payer_name, npi, note). Every NPI is checked; one bad row rejects the "
+                "whole file so nothing is half-saved.")
+    enrol_file = st.file_uploader("Provider enrollment CSV", type=["csv"], key="enrol_csv")
+    if enrol_file is not None and st.button("Replace the enrollment list with this CSV"):
+        try:
+            frame = pd.read_csv(io.BytesIO(enrol_file.getvalue()), dtype=str, keep_default_na=False)
+            with session_scope() as session:
+                saved = repository.replace_provider_enrollment(session, frame, actor)
+            st.success("Saved {:,} enrollment row(s). Re-run the root-cause analysis to use them.".format(saved))
+        except (ValueError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+            st.error(str(exc))
+
 # ---- denial categories -------------------------------------------------------------------
 with tab_map:
     mapping_panel.render(actor)
+
+# ---- branding ----------------------------------------------------------------------------
+with tab_brand:
+    st.caption("The provider name appears in the sidebar logo and on the sign-in screen. Use your organisation's name; "
+               "no logos are uploaded or sent anywhere.")
+    with session_scope() as session:
+        current_name = repository.get_provider_name(session)
+    with st.form("branding"):
+        new_name = st.text_input("Healthcare provider name", value=current_name, max_chars=config.MAX_PROVIDER_NAME_LEN)
+        if st.form_submit_button("Save provider name", type="primary"):
+            try:
+                cleaned = repository.clean_provider_name(new_name)
+                with session_scope() as session:
+                    repository.set_setting(session, "provider_name", cleaned, actor)
+                st.success("Saved. The new name shows on the next page load.")
+            except ValueError as exc:
+                st.error(str(exc))
 
 # ---- users --------------------------------------------------------------------------------
 with tab_users:

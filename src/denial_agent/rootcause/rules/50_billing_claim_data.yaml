@@ -1,0 +1,36 @@
+# Missing / invalid claim information. The RARC usually names the missing element; this tool does not
+# interpret RARC meanings, so it only tests the provider identifiers it can see.
+rule_id: CLAIMDATA
+title: Missing or invalid claim data
+applies_to:
+  category_group: [Billing & Claim Data]
+  carc: ["16", "206", "207"]
+hypotheses:
+  - id: NPI-MISSING
+    statement: A provider identifier (rendering or billing NPI) is missing from the claim.
+    supports:
+      - any:
+          - {key: rendering_npi, op: absent}
+          - {key: billing_npi, op: absent}
+        label: Rendering or billing NPI is missing
+    context:
+      - {key: rendering_npi, label: Rendering NPI}
+      - {key: billing_npi, label: Billing NPI}
+    actions: [CORRECT_PROVIDER_IDS, DRAFT_CORRECTED_CLAIM]
+  - id: NPI-INVALID
+    statement: A provider identifier (rendering or billing NPI) is present but malformed.
+    supports:
+      - any:
+          - {key: rendering_npi_valid, op: "false"}
+          - {key: billing_npi_valid, op: "false"}
+        label: Rendering or billing NPI fails the format or check-digit test
+    actions: [CORRECT_PROVIDER_IDS, DRAFT_CORRECTED_CLAIM]
+  - id: CLAIMDATA-OTHER
+    statement: Required information other than the provider identifiers may be missing or inconsistent. Nothing in this file shows which element.
+    context:
+      - {key: rendering_npi_valid, label: Rendering NPI well-formed}
+      - {key: billing_npi_valid, label: Billing NPI well-formed}
+      - {key: place_of_service, label: Place of service}
+      - {key: claim_frequency_code, label: Claim frequency code}
+    not_in_file: [The specific data element the payer flagged (see the RARC and the payer's remittance text)]
+    actions: [FIX_CLAIM_DATA, VERIFY_WITH_PAYER]

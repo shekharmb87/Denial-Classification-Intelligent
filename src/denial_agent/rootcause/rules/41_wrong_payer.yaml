@@ -1,0 +1,13 @@
+rule_id: WRONG-PAYER
+title: Claim not covered by this payer
+applies_to:
+  carc: ["109"]
+hypotheses:
+  - id: WP-WRONG-PAYER
+    statement: The claim may have gone to the wrong payer or plan. Nothing in this file confirms or rules that out.
+    context:
+      - {key: payer_type, label: Payer type}
+      - {key: coverage_active_flag, label: Coverage active flag}
+      - {key: eligibility_verified_flag, label: Eligibility verified flag}
+    not_in_file: [Which payer or plan should have received the claim]
+    actions: [FIND_OTHER_COVERAGE, CONFIRM_PAYER_ORDER, REBILL_CORRECT_PAYER]

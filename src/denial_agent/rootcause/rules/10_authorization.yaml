@@ -1,0 +1,28 @@
+# Authorization denials. A CARC says the authorization was a problem, not WHICH problem:
+# these hypotheses separate "never on the claim" from "on the claim but the payer didn't match it".
+rule_id: AUTH
+title: Authorization
+applies_to:
+  category_group: [Authorization]
+hypotheses:
+  - id: AUTH-NOT-ON-CLAIM
+    statement: Authorization was required but no authorization number was on the claim.
+    supports:
+      - {key: auth_required_flag, op: eq, value: "Y", label: Authorization was flagged as required}
+      - {key: auth_number, op: absent, label: No authorization number on the claim}
+    not_in_file: [Whether an authorization was actually obtained but not recorded on the claim]
+    actions: [CHECK_RETRO_AUTH, ADD_AUTH_AND_RESUBMIT]
+  - id: AUTH-NOT-ACCEPTED
+    statement: An authorization number is on the claim, but the payer may not have matched it to this service (number, dates, procedure, units or rendering provider).
+    conflicts:
+      - {key: auth_number, op: absent, label: An authorization number would need to be on the claim}
+    context:
+      - {key: auth_required_flag, label: Authorization required flag}
+    not_in_file: ["The payer's authorization record (approved dates, codes, units, provider)"]
+    actions: [CONFIRM_AUTH_WITH_PAYER]
+  - id: AUTH-REQUIREMENT-MISJUDGED
+    statement: The claim says authorization was not required, but the payer applied an authorization requirement (our flag may be wrong, or the payer may have applied it in error).
+    supports:
+      - {key: auth_required_flag, op: eq, value: "N", label: Authorization was flagged as not required}
+    not_in_file: [The payer's authorization requirement for this code and plan]
+    actions: [REVIEW_AUTH_REQUIREMENT]

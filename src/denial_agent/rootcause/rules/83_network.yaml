@@ -1,0 +1,12 @@
+rule_id: NETWORK
+title: Network
+applies_to:
+  category_group: [Network]
+hypotheses:
+  - id: NET-OUT-OF-NETWORK
+    statement: The provider or facility may be out of network for this plan, or a network exception may apply.
+    context:
+      - {key: payer_type, label: Payer type}
+      - {key: place_of_service, label: Place of service}
+    not_in_file: [The provider's network participation for this plan]
+    actions: [CHECK_NETWORK_STATUS, VERIFY_WITH_PAYER]

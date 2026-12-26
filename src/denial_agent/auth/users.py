@@ -18,9 +18,9 @@ _USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{2,31}$")
 
 # What each role may do. Pages and services check these, not raw role names.
 PERMISSIONS: Dict[str, frozenset] = {
-    "analyst": frozenset({"view", "upload", "classify"}),
+    "analyst": frozenset({"view", "upload", "classify", "analyze"}),
     "reviewer": frozenset({"view", "review"}),
-    "admin": frozenset({"view", "upload", "classify", "review", "admin"}),
+    "admin": frozenset({"view", "upload", "classify", "analyze", "review", "admin"}),
 }
 
 

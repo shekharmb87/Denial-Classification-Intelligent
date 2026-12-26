@@ -7,33 +7,54 @@ from __future__ import annotations
 import streamlit as st
 import streamlit_authenticator as stauth
 
+import theme
 from denial_agent import config
 from denial_agent.auth import users
+from denial_agent.db import repository
 from denial_agent.db.session import init_db, session_scope
 
-st.set_page_config(page_title="Denial Intelligence Agent", page_icon="🩺", layout="wide")
+st.set_page_config(page_title=config.APP_NAME, page_icon=":material/health_and_safety:", layout="wide")
 init_db()
 
 with session_scope() as session:
     any_user = users.has_any_user(session)
     credentials = users.credentials(session)
+    provider = repository.get_provider_name(session)
+
+theme.inject_css()
+st.logo(theme.logo_lockup_svg(provider), icon_image=theme.logo_mark_svg(), size="large")
 
 if not any_user:
-    st.title("Denial Intelligence Agent")
-    st.warning("No user accounts exist yet. Create the first admin from a terminal in the project folder:")
-    st.code('python scripts/create_user.py --username <name> --name "<Display Name>" --role admin', language="bash")
+    left, right = st.columns([1.2, 1], gap="large")
+    with left:
+        theme.sign_in_hero(provider)
+    with right:
+        st.markdown('<div class="di-signin-title">Set up your first account</div>', unsafe_allow_html=True)
+        st.warning("No user accounts exist yet. Create the first admin from a terminal in the project folder:")
+        st.code('python scripts/create_user.py --username <name> --name "<Display Name>" --role admin', language="bash")
     st.stop()
 
 authenticator = stauth.Authenticate(credentials, "denial_agent_auth", config.cookie_key(),
                                     cookie_expiry_days=1, auto_hash=False)
-authenticator.login(location="main", fields={"Form name": "Sign in to Denial Intelligence Agent"})
-status = st.session_state.get("authentication_status")
-if status is False:
-    st.error("Username or password is incorrect.")
-    st.stop()
-if status is None:
-    st.info("Please sign in. Accounts are created by an administrator.")
-    st.stop()
+
+# The sign-in screen lives in a placeholder so it disappears completely once the user is authenticated.
+gate = st.empty()
+with gate.container():
+    left, right = st.columns([1.2, 1], gap="large")
+    with right:
+        st.markdown('<div class="di-signin-title">Welcome back</div>'
+                    '<div class="di-muted">Sign in to continue. Accounts are created by an administrator.</div>',
+                    unsafe_allow_html=True)
+        authenticator.login(location="main", fields={"Form name": "Sign in"})
+    status = st.session_state.get("authentication_status")
+    if status is not True:
+        with left:
+            theme.sign_in_hero(provider)
+        with right:
+            if status is False:
+                st.error("Username or password is incorrect.")
+        st.stop()
+gate.empty()
 
 # The role always comes from the database, never from the cookie.
 username = st.session_state["username"]
@@ -46,16 +67,17 @@ if role is None:
 st.session_state["role"] = role
 
 with st.sidebar:
-    st.markdown("**{}**  \n`{}` · {}".format(st.session_state.get("name", username), username, role))
+    theme.user_card(st.session_state.get("name", username), username, role)
     authenticator.logout("Sign out", location="sidebar")
     st.divider()
-    st.warning("Synthetic / de-identified data only. Do not upload patient information.")
+    theme.synthetic_notice()
 
 pages = [
-    st.Page("views/upload.py", title="Upload & validate", icon="📤", default=True),
-    st.Page("views/data_quality.py", title="Data quality", icon="🧪"),
-    st.Page("views/classification.py", title="Classification", icon="🏷️"),
+    st.Page("views/upload.py", title="Upload & validate", icon=theme.NAV_ICONS["upload"], default=True),
+    st.Page("views/data_quality.py", title="Data quality", icon=theme.NAV_ICONS["quality"]),
+    st.Page("views/classification.py", title="Classification", icon=theme.NAV_ICONS["classify"]),
+    st.Page("views/root_cause.py", title="Root cause & actions", icon=theme.NAV_ICONS["rootcause"]),
 ]
 if users.can(role, "admin"):
-    pages.append(st.Page("views/admin.py", title="Admin", icon="⚙️"))
+    pages.append(st.Page("views/admin.py", title="Admin", icon=theme.NAV_ICONS["admin"]))
 st.navigation(pages).run()

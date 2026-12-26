@@ -1,0 +1,25 @@
+# Bundling. Only denied lines are in the file, so the paired (paid) service and the payer's edit logic are
+# never visible. What IS visible is whether the line carries a modifier, and that separates the two
+# practical situations a coder faces.
+rule_id: BUNDLING
+title: Bundling
+applies_to:
+  category_group: [Bundling]
+hypotheses:
+  - id: BUNDLE-NO-MODIFIER
+    statement: The line has no modifier, so nothing on the claim told the payer this service was distinct from the one it was bundled into. Whether a modifier is appropriate depends on the documentation.
+    supports:
+      - {key: modifiers, op: absent, label: No modifier on the line}
+    context:
+      - {key: other_denied_cpts, label: Other denied lines on this invoice}
+    not_in_file: [The paid lines on the same claim, The payer's edit logic for this code pair, The documentation showing whether the services were distinct]
+    actions: [REVIEW_BUNDLING, REVIEW_MODIFIER, DRAFT_CORRECTED_CLAIM]
+  - id: BUNDLE-MODIFIER-NOT-ACCEPTED
+    statement: A modifier is on the line but the payer still bundled it, so the modifier may be inappropriate, unsupported by the documentation, or not recognised by this payer for this code pair.
+    supports:
+      - {key: modifiers, op: present, label: A modifier is on the line}
+    context:
+      - {key: modifiers, label: Modifier(s) on this line}
+      - {key: other_denied_cpts, label: Other denied lines on this invoice}
+    not_in_file: [The paid lines on the same claim, The payer's edit logic for this code pair, The documentation showing whether the services were distinct]
+    actions: [REVIEW_BUNDLING, DRAFT_BUNDLING_APPEAL]

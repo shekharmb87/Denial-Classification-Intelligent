@@ -1,6 +1,7 @@
 """Drive the real Streamlit scripts headlessly with streamlit.testing (AppTest)."""
 from __future__ import annotations
 
+import html
 from pathlib import Path
 
 import pandas as pd
@@ -11,6 +12,7 @@ from streamlit.testing.v1 import AppTest
 
 from denial_agent.auth import users
 from denial_agent.db import repository
+from denial_agent.db.models import AuditLog
 from denial_agent.db.models import UploadBatch
 from denial_agent.db.session import session_scope
 from denial_agent.ingestion import service
@@ -24,7 +26,7 @@ PASSWORD = "correct-horse-battery"
 def _text(at: AppTest) -> str:
     parts = [e.value for e in at.markdown] + [e.value for e in at.error] + [e.value for e in at.warning] \
         + [e.value for e in at.info] + [e.value for e in at.success] + [e.value for e in at.title]
-    return "\n".join(parts)
+    return html.unescape("\n".join(parts))   # banners are HTML, so compare on the decoded text
 
 
 def _as(at: AppTest, username: str, role: str) -> AppTest:
@@ -92,7 +94,7 @@ def test_upload_page_blocks_reviewers(seeded):
 def test_admin_page_renders_for_admin(seeded):
     at = _as(AppTest.from_file(str(APP / "views" / "admin.py"), default_timeout=30), "alice", "admin").run()
     assert not at.exception
-    assert [t.label for t in at.tabs] == ["Payer rules", "Denial categories", "Users", "Audit log"]
+    assert [t.label for t in at.tabs] == ["Payer rules", "Provider enrollment", "Denial categories", "Branding", "Users", "Audit log"]
 
 
 # ---- upload -> commit -> data quality -----------------------------------------------------------------
@@ -222,7 +224,7 @@ def test_classification_page_runs_for_analyst_and_reports_unmapped(seeded):
     run.click().run()
     assert not at.exception, at.exception
     metrics = {m.label: m.value for m in at.metric}
-    assert (metrics["Lines"], metrics["Denials"], metrics["Non-denials"], metrics["Unmapped / ambiguous"]) == ("2", "1", "0", "1")
+    assert (metrics["Lines"], metrics["Denials"], metrics["Non-denials"], metrics["Needs mapping"]) == ("2", "1", "0", "1")
     assert "unmapped/ambiguous" in _text(at)
 
 
@@ -267,8 +269,8 @@ def test_classification_page_separates_non_denials_and_asks_for_rarc_rules(seede
     next(b for b in at.button if b.label == "Run classification").click().run()
     assert not at.exception, at.exception
     m = {x.label: x.value for x in at.metric}
-    assert (m["Lines"], m["Denials"], m["Non-denials"], m["Unmapped / ambiguous"]) == ("3", "2", "1", "0")
-    assert m["Generic CARC, RARC rule needed"] == "1"
+    assert (m["Lines"], m["Denials"], m["Non-denials"], m["Needs mapping"]) == ("3", "2", "1", "0")
+    assert m["RARC rule needed"] == "1"
     assert "RARC" in _text(at) and "no rule" in _text(at)
     assert [t.label for t in at.tabs] == ["Denials by category group", "Non-denials", "Needs mapping", "Lines"]
 
@@ -281,3 +283,169 @@ def test_admin_preview_shows_groups_and_flags(seeded, monkeypatch):
     m = {x.label: x.value for x in at.metric}
     assert m["Category groups"] == "3"
     assert "non-denials (Is Denial = N): 1, 45" in "\n".join(c.value for c in at.caption)
+
+
+# ---- look & feel ---------------------------------------------------------------------------------
+def test_sign_in_screen_shows_brand_and_provider_placeholder(seeded):
+    at = AppTest.from_file(str(APP / "main.py"), default_timeout=30).run()
+    assert not at.exception, at.exception
+    page = _text(at)
+    assert "Denial Intelligence" in page and "Your Health System" in page
+    assert "Human review required" in page and "<style>" in "\n".join(e.value for e in at.markdown)
+
+
+def test_admin_can_set_the_provider_name_and_it_shows_on_sign_in(seeded):
+    at = _as(AppTest.from_file(str(APP / "views" / "admin.py"), default_timeout=30), "alice", "admin").run()
+    box = next(t for t in at.text_input if t.label == "Healthcare provider name")
+    box.input("  Riverside   Medical Group ")
+    next(b for b in at.button if b.label == "Save provider name").click().run()
+    assert not at.exception, at.exception
+    assert "Saved" in _text(at)
+    with session_scope() as s:
+        assert repository.get_provider_name(s) == "Riverside Medical Group"       # whitespace normalised
+        assert "setting_changed" in [a.action for a in s.scalars(select(AuditLog))]
+    page = _text(AppTest.from_file(str(APP / "main.py"), default_timeout=30).run())
+    assert "Riverside Medical Group" in page and "Your Health System" not in page
+
+
+def test_provider_name_cannot_inject_markup(seeded):
+    with session_scope() as s:
+        repository.set_setting(s, "provider_name", '<img src=x onerror=alert(1)><script>alert(2)</script>', "alice")
+    at = AppTest.from_file(str(APP / "main.py"), default_timeout=30).run()
+    assert not at.exception, at.exception
+    raw = "\n".join(e.value for e in at.markdown)
+    assert "<img" not in raw and "<script" not in raw and "&lt;script&gt;" in raw
+
+
+# ---- root cause page -------------------------------------------------------------------------------
+RC_MAPPING = {"CARC": ["45", "197"],
+              "Primary Denial Category": ["Contractual / Pricing", "Authorization / Referral"],
+              "Category Group": ["Contractual Adjustment", "Authorization"],
+              "Is Denial": ["N", "Y"], "Suggested RCM Action": ["Post adjustment.", "Verify authorization."]}
+
+
+def _root_cause_setup(classify_batch=True):
+    from denial_agent.classification import service as classification_service
+    rows = [base_row(carc="197", auth_required_flag="Y", auth_number=""),
+            base_row(invoice_number="INV2", carc="197", auth_required_flag="Y", auth_number="A123"),
+            base_row(invoice_number="INV3", carc="45", group_code="CO")]
+    batch_id = _classification_setup(rows, RC_MAPPING)
+    if classify_batch:
+        with session_scope() as s:
+            classification_service.classify_batch(s, batch_id, "ana")
+    return batch_id
+
+
+def _rc_page(user="ana", role="analyst"):
+    return _as(AppTest.from_file(str(APP / "views" / "root_cause.py"), default_timeout=60), user, role)
+
+
+def test_root_cause_page_requires_classification_first(seeded):
+    _root_cause_setup(classify_batch=False)
+    at = _rc_page().run()
+    assert not at.exception, at.exception
+    assert "not classified yet" in _text(at)
+    assert not any(b.label.endswith("analysis") for b in at.button)
+
+
+def test_root_cause_page_handles_no_batches(seeded):
+    at = _rc_page().run()
+    assert not at.exception, at.exception
+    assert "No batches loaded yet" in _text(at)
+
+
+def test_root_cause_page_runs_and_shows_evidence_and_next_steps(seeded):
+    _root_cause_setup()
+    at = _rc_page().run()
+    assert not at.exception, at.exception
+    assert "Suggestions only" in _text(at) and "This batch has not been analysed yet" in _text(at)
+    next(b for b in at.button if b.label == "Run root-cause analysis").click().run()
+    assert not at.exception, at.exception
+    metrics = {m.label: m.value for m in at.metric}
+    # INV1: no auth number, auth required -> supported; INV2: auth number on file -> possible; INV3 non-denial
+    assert (metrics["Denial lines"], metrics["Supported"], metrics["Possible"]) == ("2", "1", "1")
+    assert any("1 non-denial adjustment" in c.value for c in at.caption)
+    assert [t.label for t in at.tabs] == ["Summary", "Lines & evidence", "Missing information"]
+    text = _text(at)
+    assert "AUTH-NOT-ON-CLAIM" in text and "Supported by claim data" in text
+    assert "Draft only" in text or "Suggested next steps" in text
+    assert any(s.label == "Line" for s in at.selectbox)
+
+
+def test_root_cause_page_inspecting_a_line_shows_missing_info_and_draft_only_steps(seeded):
+    _root_cause_setup()
+    at = _rc_page().run()
+    next(b for b in at.button if b.label == "Run root-cause analysis").click().run()
+    picker = next(s for s in at.selectbox if s.label == "Line")
+    picker.select_index(next(i for i, o in enumerate(picker.options) if "INV2" in o)).run()
+    assert not at.exception, at.exception
+    text = _text(at)
+    assert "AUTH-NOT-ACCEPTED" in text and "Confirm the authorization with the payer" in text
+    assert "A123" not in text                                    # the auth number is never displayed
+    picker.select_index(next(i for i, o in enumerate(picker.options) if "INV1" in o)).run()
+    assert "Draft only" in _text(at)                             # corrected-claim step is draft-only
+
+
+def test_root_cause_page_hides_run_button_from_reviewers_but_shows_results(seeded):
+    _root_cause_setup()
+    with session_scope() as s:
+        from denial_agent.rootcause import service as rc_service
+        rc_service.run_analysis(s, 1, "ana")
+    at = _rc_page("rev", "reviewer").run()
+    assert not at.exception, at.exception
+    assert not any(b.label.endswith("analysis") for b in at.button)
+    assert any("Your role can view results" in c.value for c in at.caption)
+    assert {m.label for m in at.metric} >= {"Supported", "Possible"}
+
+
+def test_root_cause_page_warns_when_the_analysis_is_stale(seeded):
+    from denial_agent.classification import service as classification_service
+    batch_id = _root_cause_setup()
+    at = _rc_page().run()
+    next(b for b in at.button if b.label == "Run root-cause analysis").click().run()
+    with session_scope() as s:
+        classification_service.classify_batch(s, batch_id, "ana")
+    at = _rc_page().run()
+    assert "re-classified after this analysis" in _text(at)
+    assert any(b.label == "Re-run analysis" for b in at.button)
+
+
+def test_evidence_markup_is_escaped():
+    import theme
+    html_out = theme.evidence_table([{"kind": "context", "key": "k", "label": "<script>alert(1)</script>",
+                                      "actual": "<img src=x onerror=alert(1)>", "result": None, "state": "present"}])
+    assert "<script>" not in html_out and "<img" not in html_out
+    card = theme.action_card(1, {"label": "<b>x</b>", "detail": "<i>y</i>", "kind": "gather", "owner": "<u>o</u>",
+                                 "draft_only": True, "source": "rule", "rationale": "<s>z</s>"})
+    assert "<b>x</b>" not in card and "<i>y</i>" not in card and "<u>o</u>" not in card
+    miss = theme.missing_list([{"type": "field", "key": "k", "label": "<b>l</b>", "why": "<i>w</i>"}])
+    assert "<b>l</b>" not in miss
+
+
+# ---- provider enrollment (admin) -----------------------------------------------------------------------
+def _admin_with_enrollment_upload(monkeypatch, text: str) -> AppTest:
+    fake = _FakeUpload("enrol.csv", text.encode())
+    monkeypatch.setattr(st, "file_uploader", lambda *a, **k: fake if k.get("key") == "enrol_csv" else None)
+    return _as(AppTest.from_file(str(APP / "views" / "admin.py"), default_timeout=60), "alice", "admin")
+
+
+def test_admin_loads_a_provider_enrollment_list(seeded, monkeypatch):
+    from denial_agent import synthetic
+    import random
+    npi = synthetic._npi(random.Random(5))
+    at = _admin_with_enrollment_upload(monkeypatch, "payer_name,npi,note\nPayer Alpha,{},test\n".format(npi)).run()
+    assert not at.exception, at.exception
+    assert "No enrollment list loaded" in _text(at)
+    next(b for b in at.button if b.label.startswith("Replace the enrollment list")).click().run()
+    assert not at.exception, at.exception
+    assert "Saved 1 enrollment row" in _text(at)
+    with session_scope() as s:
+        assert repository.enrollment_by_payer(s) == {"PAYER ALPHA": {npi}}
+
+
+def test_admin_rejects_a_bad_enrollment_file_without_saving(seeded, monkeypatch):
+    at = _admin_with_enrollment_upload(monkeypatch, "payer_name,npi,note\nPayer Alpha,12345,\n").run()
+    next(b for b in at.button if b.label.startswith("Replace the enrollment list")).click().run()
+    assert "Nothing was saved" in _text(at)
+    with session_scope() as s:
+        assert repository.enrollment_by_payer(s) == {}

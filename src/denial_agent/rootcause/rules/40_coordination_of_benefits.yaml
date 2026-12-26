@@ -1,0 +1,18 @@
+rule_id: COB
+title: Coordination of benefits
+applies_to:
+  category_group: [Coordination of Benefits]
+  carc: ["22", "276"]
+hypotheses:
+  - id: COB-INFO-INCOMPLETE
+    statement: A prior-payer payment is on the claim, so the denial may come from how the primary payer's payment and adjustments were reported to this payer.
+    supports:
+      - {key: prior_payer_paid, op: present, label: A prior-payer payment is on the claim}
+    not_in_file: [The primary payer's remittance detail]
+    actions: [OBTAIN_PRIMARY_EOB, CORRECT_COB_AND_RESUBMIT]
+  - id: COB-PRIMARY-NOT-BILLED
+    statement: Another payer may be primary and has not been billed (no prior-payer payment is on the claim).
+    conflicts:
+      - {key: prior_payer_paid, op: present, label: A prior-payer payment is on the claim}
+    not_in_file: [Whether other coverage exists and which payer is primary]
+    actions: [CONFIRM_PAYER_ORDER, FIND_OTHER_COVERAGE]

@@ -1,0 +1,14 @@
+rule_id: CODING
+title: Other coding denials
+applies_to:
+  category_group: [Coding]
+  exclude_carc: ["4", "182"]
+hypotheses:
+  - id: CODING-MISMATCH
+    statement: The procedure code, units, place of service or code pairing may be inconsistent. The coding itself needs a human review; this file cannot show which element is wrong.
+    context:
+      - {key: cpt_hcpcs, label: CPT/HCPCS}
+      - {key: modifiers, label: Modifier(s)}
+      - {key: place_of_service, label: Place of service}
+    not_in_file: [Diagnosis codes (excluded by policy), the clinical documentation]
+    actions: [REVIEW_CODING]

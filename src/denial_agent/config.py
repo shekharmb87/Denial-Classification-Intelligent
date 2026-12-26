@@ -20,6 +20,10 @@ SCHEMA_VERSION = "1.0"
 
 ROLES = ("analyst", "reviewer", "admin")
 
+APP_NAME = "Denial Intelligence"
+DEFAULT_PROVIDER_NAME = "Your Health System"   # placeholder until an admin sets the real name
+MAX_PROVIDER_NAME_LEN = 80
+
 
 def db_path() -> Path:
     raw = os.environ.get("DENIAL_DB_PATH")

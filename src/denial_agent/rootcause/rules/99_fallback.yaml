@@ -1,0 +1,9 @@
+# Applies only to denial lines that no other rule matched (for example a CARC whose group has no rule yet).
+rule_id: FALLBACK
+title: No rule for this denial
+fallback: true
+hypotheses:
+  - id: NO-RULE
+    statement: No root-cause rule covers this denial, so no cause is proposed from the claim data.
+    insufficient_reason: No rule exists for this denial category or code yet.
+    actions_insufficient: [VERIFY_WITH_PAYER]

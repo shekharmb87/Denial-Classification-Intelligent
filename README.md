@@ -13,7 +13,7 @@ columns and diagnosis codes are dropped on upload and reported.
 | M0 Scaffold, config, synthetic data generator | done |
 | M1 Ingestion, validation, DB, login, data-quality pages | done |
 | M2 CARC mapping upload + rule-based classification | done |
-| M3 Root-cause + action rule engine | next |
+| M3 Root-cause + action rule engine | done |
 | M4 Prioritisation + worklist | |
 | M5 Analytics | |
 | M6 Claude explanations + executive summary | |
@@ -50,13 +50,20 @@ Sign in, then:
 
 1. **Admin → Payer rules**: enter your timely-filing / appeal limits (or load
    `data\synthetic\payer_rules_sample.csv`, whose numbers are placeholders).
+   Optional: **Admin → Provider enrollment** takes a CSV of enrolled NPIs per payer
+   (`data\synthetic\provider_enrollment_sample.csv` is a placeholder); without it, credentialing lines show enrollment as unknown.
 2. **Admin → Denial categories**: upload your CARC mapping (`X12_CARC_Denial_Category_Mapping_v2.xlsx`),
    review the preview, and activate it. (Headless alternative:
    `python scripts\import_mapping.py X12_CARC_Denial_Category_Mapping_v2.xlsx --user alice`.)
 3. **Upload & validate**: load a denials file.
 4. **Classification**: run classification on the batch.
+5. **Root cause & actions**: run the analysis for the batch (analyst/admin), then open a line to see its likely causes, the
+   evidence for each, the missing information, and the suggested next steps.
 
-Roles: `analyst` (upload), `reviewer` (review; used from M7), `admin` (everything + users, payer rules, audit log).
+Set your organisation's name under **Admin → Branding**; it appears in the sidebar logo and on the sign-in screen
+(until then it shows the placeholder "Your Health System").
+
+Roles: `analyst` (upload, classify, run root-cause analysis), `reviewer` (review; used from M7), `admin` (everything + users, payer rules, audit log).
 
 ## Tests
 
@@ -91,12 +98,36 @@ How a line is classified:
 - A category labels the *code*, not the root cause. "Suggested action" is your file's generic playbook text for the code,
   shown as such, not as evidence about a particular claim.
 
+## Look and feel
+
+- Theme colours live in `.streamlit/config.toml`; the stylesheet, icons and banner/sign-in components are in `app/theme.py`.
+- Animations are CSS-only (no JavaScript, no external fonts or images) and switch off automatically when the
+  operating system's "reduce motion" setting is on.
+- The icons and logo mark are drawn for this app. Provider logos are not uploaded; only the provider's name is shown.
+
+## Root cause and next steps (M3)
+
+- Rule-based and deterministic: no AI chooses a cause or a step. Each denial line gets hypotheses, each tested against
+  the claim's own attributes and labelled **Supported**, **Possible**, **Insufficient evidence** or **Contradicted**.
+  A code alone never reaches *Supported*.
+- A blank is only read as "none on the claim" when the same column has values elsewhere in the file; otherwise it is
+  *unknown* and reported as missing information. Filing and appeal limits come only from the file or your Payer rules,
+  never from the rules themselves. Diagnosis codes are excluded by policy, so medical-necessity lines are always
+  *Insufficient evidence* and routed to clinical review.
+- Appeal and resubmission steps are *draft only*. Nothing is submitted by this tool; every result is a suggestion for a person.
+- Rules are YAML files in `src/denial_agent/rootcause/rules/` and the action catalog is `rootcause/actions.yaml`. They are
+  validated strictly on load (a typo stops them loading rather than disabling a rule). After editing, run
+  `python scripts\export_rules_doc.py` to refresh the reference doc; the tests fail if it is out of date.
+- Every run is stored (rules fingerprint, mapping version, as-of date), and the page warns when classification, payer rules or the rules
+  changed after a run.
+
 ## Documentation
 
+- [docs/root_cause_rules.md](docs/root_cause_rules.md) — every rule, hypothesis, check and action (generated from the rule files).
 - [docs/input_schema.md](docs/input_schema.md) — accepted columns (generated from code).
 - `data/synthetic/denials_messy.csv` + `messy_manifest.json` — a deliberately broken file and the list of problems
   the validator must find (used by the tests).
-- `data/synthetic/truth.csv` — the root-cause scenario planted on every synthetic line (used from M3 for golden tests).
+- `data/synthetic/truth.csv` — the root-cause scenario planted on every synthetic line (the golden tests check the root-cause engine against it).
 
 ## Design rules (from the brief)
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 
 import streamlit as st
+import theme
 from ui_common import csv_download, current_user, render_report, require
 
 from denial_agent import config
@@ -13,8 +14,8 @@ from denial_agent.ingestion import loader, service
 require("upload")
 username, _role = current_user()
 
-st.title("Upload & validate denials")
-st.caption("One row per denied invoice line (invoice + CPT/HCPCS). Nothing is saved until you confirm below.")
+theme.page_banner("upload", "Upload & validate denials",
+                  "One row per denied invoice line (invoice + CPT/HCPCS). Nothing is saved until you confirm below.")
 
 uploaded = st.file_uploader("CSV or Excel file", type=["csv", "xlsx"], key="denial_file")
 if uploaded is None:

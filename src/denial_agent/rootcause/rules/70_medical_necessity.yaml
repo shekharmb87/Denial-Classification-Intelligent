@@ -1,0 +1,13 @@
+# Diagnosis and clinical data are excluded from this tool by policy, so a medical-necessity cause
+# can never be called "supported" here; the right next step is clinical review.
+rule_id: MEDNEC
+title: Medical necessity
+applies_to:
+  category_group: [Medical Necessity]
+hypotheses:
+  - id: MN-NOT-SUPPORTED
+    statement: The diagnosis or documentation may not support medical necessity for this service.
+    requires: [diagnosis_codes]
+    not_in_file: [Clinical documentation, the payer's coverage criteria]
+    actions: [CLINICAL_DOC_REVIEW]
+    actions_insufficient: [CLINICAL_DOC_REVIEW]

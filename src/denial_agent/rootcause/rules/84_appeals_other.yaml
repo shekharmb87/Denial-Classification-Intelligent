@@ -1,0 +1,12 @@
+rule_id: APPEALS-OTHER
+title: Appeals and other
+applies_to:
+  category_group: [Appeals & Other]
+hypotheses:
+  - id: OTHER-PAYER-PROCESS
+    statement: The denial relates to the payer's appeal or processing rules rather than something visible in the claim data.
+    context:
+      - {key: appeal_deadline, label: Appeal deadline}
+      - {key: appeal_days_remaining, label: Days left to appeal}
+    not_in_file: [The payer's explanation of the denial]
+    actions: [VERIFY_WITH_PAYER, CHECK_APPEAL_WINDOW]

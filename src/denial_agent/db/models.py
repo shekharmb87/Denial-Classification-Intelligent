@@ -132,6 +132,20 @@ class PayerRule(Base):
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class ProviderEnrollment(Base):
+    """An NPI the user states is enrolled / credentialed with a payer. Provider data only; no patient data.
+    Absence from this list only means something for a payer that has at least one row here."""
+    __tablename__ = "provider_enrollment"
+    __table_args__ = (UniqueConstraint("payer_key", "npi"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    payer_key: Mapped[str] = mapped_column(String(120), index=True)
+    payer_name: Mapped[str] = mapped_column(String(120))
+    npi: Mapped[str] = mapped_column(String(10), index=True)
+    note: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    updated_by: Mapped[str] = mapped_column(String(32))
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class MappingVersion(Base):
     """One uploaded CARC -> denial-category mapping file. Exactly one version is active."""
     __tablename__ = "mapping_version"
@@ -190,6 +204,79 @@ class Classification(Base):
     candidates: Mapped[Optional[str]] = mapped_column(Text, nullable=True)         # for ambiguous matches
     classified_by: Mapped[str] = mapped_column(String(32))
     classified_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AnalysisRun(Base):
+    """One root-cause analysis of a batch. Runs are kept (never overwritten) so later review decisions
+    can always point at exactly what the analyst was shown."""
+    __tablename__ = "analysis_run"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    batch_id: Mapped[int] = mapped_column(ForeignKey("upload_batch.id"), index=True)
+    run_by: Mapped[str] = mapped_column(String(32))
+    run_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
+    as_of: Mapped[dt.date] = mapped_column(Date)                 # date used for deadline calculations
+    mapping_version_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    rules_hash: Mapped[str] = mapped_column(String(64))          # fingerprint of the rule + action files used
+    lines_analysed: Mapped[int] = mapped_column(Integer)
+    counts_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+class AnalysisLine(Base):
+    """Outcome for one denial line in a run (also covers lines with no hypotheses)."""
+    __tablename__ = "analysis_line"
+    __table_args__ = (UniqueConstraint("run_id", "line_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("analysis_run.id"), index=True)
+    line_id: Mapped[int] = mapped_column(ForeignKey("invoice_line_denial.id"), index=True)
+    outcome: Mapped[str] = mapped_column(String(12))             # analysed | non_denial | unmapped
+    primary_status: Mapped[Optional[str]] = mapped_column(String(12), nullable=True)
+    primary_hypothesis_id: Mapped[Optional[str]] = mapped_column(String(60), nullable=True)
+    warnings_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+class RootCauseHypothesis(Base):
+    __tablename__ = "root_cause_hypothesis"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("analysis_run.id"), index=True)
+    line_id: Mapped[int] = mapped_column(ForeignKey("invoice_line_denial.id"), index=True)
+    rule_id: Mapped[str] = mapped_column(String(40))
+    hypothesis_id: Mapped[str] = mapped_column(String(60))
+    statement: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(12), index=True)  # supported | possible | insufficient | contradicted
+    rank: Mapped[int] = mapped_column(Integer)                   # 1 = best for the line
+    is_primary: Mapped[bool] = mapped_column(Boolean, default=False)
+    evidence_json: Mapped[str] = mapped_column(Text)
+    missing_json: Mapped[str] = mapped_column(Text)
+
+
+class Recommendation(Base):
+    """A suggested next step. Always a suggestion: review_status starts 'pending' and a person must act on it."""
+    __tablename__ = "recommendation"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("analysis_run.id"), index=True)
+    line_id: Mapped[int] = mapped_column(ForeignKey("invoice_line_denial.id"), index=True)
+    seq: Mapped[int] = mapped_column(Integer)
+    action_id: Mapped[str] = mapped_column(String(60))
+    label: Mapped[str] = mapped_column(String(200))
+    detail: Mapped[str] = mapped_column(Text)
+    owner: Mapped[str] = mapped_column(String(60))
+    kind: Mapped[str] = mapped_column(String(20))
+    draft_only: Mapped[bool] = mapped_column(Boolean, default=False)
+    source: Mapped[str] = mapped_column(String(10))              # rule | mapping | system
+    hypothesis_id: Mapped[Optional[str]] = mapped_column(String(60), nullable=True)
+    rationale: Mapped[str] = mapped_column(Text)
+    evidence_json: Mapped[str] = mapped_column(Text)
+    missing_json: Mapped[str] = mapped_column(Text)
+    review_status: Mapped[str] = mapped_column(String(12), default="pending")
+
+
+class AppSetting(Base):
+    """Small key/value store for admin-editable settings (e.g. the provider name shown in the header)."""
+    __tablename__ = "app_setting"
+    key: Mapped[str] = mapped_column(String(60), primary_key=True)
+    value: Mapped[str] = mapped_column(Text)
+    updated_by: Mapped[str] = mapped_column(String(32))
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class AuditLog(Base):

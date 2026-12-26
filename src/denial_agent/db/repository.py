@@ -8,11 +8,15 @@ import pandas as pd
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from denial_agent import config
+from denial_agent.ingestion.validator import npi_checksum_ok
 from denial_agent.db.models import (
+    AppSetting,
     AuditLog,
     Invoice,
     InvoiceLineDenial,
     PayerRule,
+    ProviderEnrollment,
     UploadBatch,
     ValidationIssue,
     utcnow,
@@ -21,6 +25,37 @@ from denial_agent.db.models import (
 
 def audit(session: Session, username: str, action: str, detail: str = "") -> None:
     session.add(AuditLog(username=username, action=action, detail=detail))
+
+
+# ---- settings -----------------------------------------------------------------------------
+def get_setting(session: Session, key: str, default: Optional[str] = None) -> Optional[str]:
+    row = session.get(AppSetting, key)
+    return row.value if row else default
+
+
+def set_setting(session: Session, key: str, value: str, username: str) -> None:
+    row = session.get(AppSetting, key)
+    if row is None:
+        session.add(AppSetting(key=key, value=value, updated_by=username))
+    else:
+        row.value, row.updated_by, row.updated_at = value, username, utcnow()
+    audit(session, username, "setting_changed", "{}={}".format(key, value[:80]))
+
+
+def get_provider_name(session: Session) -> str:
+    return get_setting(session, "provider_name", config.DEFAULT_PROVIDER_NAME) or config.DEFAULT_PROVIDER_NAME
+
+
+def clean_provider_name(raw: str) -> str:
+    """Normalise whitespace; reject empty, over-long, or control-character names."""
+    name = " ".join(raw.split())
+    if not name:
+        raise ValueError("Provider name can't be empty.")
+    if len(name) > config.MAX_PROVIDER_NAME_LEN:
+        raise ValueError("Provider name must be at most {} characters.".format(config.MAX_PROVIDER_NAME_LEN))
+    if any(ord(ch) < 32 for ch in name):
+        raise ValueError("Provider name can't contain control characters.")
+    return name
 
 
 # ---- batches ------------------------------------------------------------------------------
@@ -110,3 +145,61 @@ def _pos_int(value: object, column: str, payer: str) -> Optional[int]:
     if number != int(number) or number <= 0:
         raise ValueError("{} for '{}' must be a positive whole number of days.".format(column, payer))
     return int(number)
+
+
+# ---- provider enrollment ---------------------------------------------------------------------
+ENROLLMENT_COLUMNS = ["payer_name", "npi", "note"]
+MAX_ENROLLMENT_ROWS = 200_000
+
+
+def provider_enrollment_df(session: Session) -> pd.DataFrame:
+    rows = session.scalars(select(ProviderEnrollment).order_by(ProviderEnrollment.payer_name, ProviderEnrollment.npi)).all()
+    return pd.DataFrame([{"payer_name": r.payer_name, "npi": r.npi, "note": r.note or ""} for r in rows],
+                        columns=ENROLLMENT_COLUMNS)
+
+
+def enrollment_by_payer(session: Session) -> Dict[str, set]:
+    """payer_key -> set of enrolled NPIs. A payer with no entry has NO list (absence then means nothing)."""
+    out: Dict[str, set] = {}
+    for key, npi in session.execute(select(ProviderEnrollment.payer_key, ProviderEnrollment.npi)):
+        out.setdefault(key, set()).add(npi)
+    return out
+
+
+def replace_provider_enrollment(session: Session, df: pd.DataFrame, username: str) -> int:
+    """Replace the whole enrollment list. Every row is checked; one bad row rejects the lot (nothing is half-saved)."""
+    missing = {"payer_name", "npi"} - set(df.columns)
+    if missing:
+        raise ValueError("Missing column(s): {}. Expected: {}.".format(", ".join(sorted(missing)), ", ".join(ENROLLMENT_COLUMNS)))
+    if len(df) > MAX_ENROLLMENT_ROWS:
+        raise ValueError("Too many rows ({:,}); the limit is {:,}.".format(len(df), MAX_ENROLLMENT_ROWS))
+    cleaned: Dict[tuple, ProviderEnrollment] = {}
+    problems: List[str] = []
+    for i, rec in enumerate(df.to_dict("records"), start=2):          # row 1 is the header
+        name = "" if pd.isna(rec.get("payer_name")) else str(rec.get("payer_name")).strip()
+        npi = "" if pd.isna(rec.get("npi")) else str(rec.get("npi")).strip()
+        note = "" if pd.isna(rec.get("note")) else str(rec.get("note", "")).strip()
+        if not name and not npi:
+            continue                                                  # fully blank row (spreadsheet padding)
+        if not name:
+            problems.append("row {}: payer_name is blank".format(i))
+        elif not (npi.isdigit() and len(npi) == 10 and npi_checksum_ok(npi)):
+            problems.append("row {}: '{}' is not a valid 10-digit NPI".format(i, npi))
+        else:
+            key = (normalize_payer_key(name), npi)
+            if key in cleaned:
+                problems.append("row {}: NPI {} is listed twice for '{}'".format(i, npi, name))
+            else:
+                cleaned[key] = ProviderEnrollment(payer_key=key[0], payer_name=name, npi=npi, note=note[:255] or None,
+                                                  updated_by=username, updated_at=utcnow())
+        if len(problems) >= 10:
+            break
+    if problems:
+        raise ValueError("Nothing was saved. " + "; ".join(problems[:10]) + (" ..." if len(problems) >= 10 else ""))
+    for existing in session.scalars(select(ProviderEnrollment)):
+        session.delete(existing)
+    session.flush()
+    session.add_all(cleaned.values())
+    audit(session, username, "provider_enrollment_replaced",
+          "{} row(s), {} payer(s)".format(len(cleaned), len({k[0] for k in cleaned})))
+    return len(cleaned)

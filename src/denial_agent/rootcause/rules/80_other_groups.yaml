@@ -1,0 +1,9 @@
+rule_id: DOCS
+title: Documentation
+applies_to:
+  category_group: [Documentation]
+hypotheses:
+  - id: DOC-REQUESTED
+    statement: The payer may need documentation that was not sent or not received. This file does not say what was requested.
+    not_in_file: [What the payer asked for, whether it was sent]
+    actions: [GATHER_DOCUMENTATION]

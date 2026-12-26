@@ -1,0 +1,217 @@
+# Catalog of next-best actions that rules can recommend.
+#
+# Every action is a SUGGESTION for a person. Anything of kind `appeal` or `resubmit` must be
+# `draft_only: true`: this tool never submits a claim or an appeal; a human reviews and sends it.
+# Wording is deliberately generic: it never states a payer's policy, limit or requirement as fact.
+# kinds: gather | verify | correct | appeal | resubmit | escalate | route | map | none
+
+actions:
+  # ---- used by the engine itself (must exist) -------------------------------------------------
+  - id: NON_DENIAL_ADJUSTMENT
+    label: No denial work needed - route as an adjustment
+    detail: Your mapping marks this code as not a denial (for example deductible, coinsurance, copay or a contractual adjustment). Post it as an adjustment or transfer to patient responsibility per your normal process.
+    owner: Payment posting
+    kind: route
+  - id: MAP_CODE
+    label: Add this code to the CARC mapping
+    detail: This CARC (with its group code / RARC) is not in the active mapping, or equally specific rows disagree, so no root-cause rule can be applied. Add or correct the mapping row and re-run classification.
+    owner: RCM SME
+    kind: map
+  - id: GATHER_MISSING_INFO
+    label: Fill the information gaps listed for this line
+    detail: The analysis could not evaluate every check because some fields are empty or not in the file. Obtain the listed items (or add the column to the extract) and re-run the analysis.
+    owner: Denials analyst
+    kind: gather
+  - id: VERIFY_WITH_PAYER
+    label: Ask the payer to clarify the denial
+    detail: The claim data does not explain this denial, or it argues against the likely causes. Contact the payer (portal, call or remittance detail) and ask for the specific reason, then record it.
+    owner: Denials analyst
+    kind: verify
+  - id: ADD_RARC_RULE
+    label: Add a RARC rule for this generic CARC
+    detail: The CARC is generic and the RARC on the line would narrow the reason, but the mapping has no row for that combination. Add a CARC+RARC row so such lines get a specific category.
+    owner: RCM SME
+    kind: map
+
+  # ---- authorization ---------------------------------------------------------------------------
+  - id: CHECK_RETRO_AUTH
+    label: Find out whether a retrospective authorization is possible
+    detail: Ask the payer whether this service can still be authorized after the fact and what they would need. Do not assume it can.
+    owner: Authorization team
+    kind: gather
+  - id: CONFIRM_AUTH_WITH_PAYER
+    label: Confirm the authorization with the payer
+    detail: Check that the payer holds the authorization number on the claim and that its dates, procedure codes, units and rendering provider match this service.
+    owner: Authorization team
+    kind: verify
+  - id: ADD_AUTH_AND_RESUBMIT
+    label: Draft a corrected claim carrying the authorization number
+    detail: If an authorization exists but was left off the claim, prepare a corrected claim for human review. Not submitted by this tool.
+    owner: Billing
+    kind: resubmit
+    draft_only: true
+  - id: REVIEW_AUTH_REQUIREMENT
+    label: Review whether authorization was really required
+    detail: The claim says authorization was not required, yet the payer denied for authorization. Check the payer's requirement for this code and plan, and whether the requirement flag in your system is wrong.
+    owner: Authorization team
+    kind: verify
+
+  # ---- eligibility / coverage ------------------------------------------------------------------
+  - id: REVERIFY_ELIGIBILITY
+    label: Re-verify eligibility for the date of service
+    detail: Run a fresh eligibility check for the date of service and record the result and its source.
+    owner: Patient access
+    kind: verify
+  - id: COMPARE_COVERAGE_RECORDS
+    label: Compare our coverage record with the payer's
+    detail: Compare member ID, plan, and effective dates on file with what the payer returned, and correct whichever side is wrong.
+    owner: Patient access
+    kind: verify
+  - id: FIND_OTHER_COVERAGE
+    label: Look for other or updated coverage
+    detail: Check whether the account has other or newer coverage that should be billed instead, and update registration if so.
+    owner: Patient access
+    kind: gather
+  - id: REBILL_CORRECT_PAYER
+    label: Draft a claim for the correct payer or plan
+    detail: If the right payer or plan is found, prepare the claim for it for human review. Not submitted by this tool.
+    owner: Billing
+    kind: resubmit
+    draft_only: true
+
+  # ---- timely filing ---------------------------------------------------------------------------
+  - id: CONFIRM_FILING_LIMIT
+    label: Confirm the payer's timely-filing limit
+    detail: No filing deadline is available for this line. Obtain the payer's limit from the contract or payer documentation and enter it under Admin > Payer rules, then re-run.
+    owner: RCM SME
+    kind: gather
+  - id: GATHER_FILING_PROOF
+    label: Look for proof of timely filing
+    detail: Collect clearinghouse acceptance reports, payer acknowledgements or earlier submission records that show when the claim was first received.
+    owner: Denials analyst
+    kind: gather
+  - id: DRAFT_TIMELY_APPEAL
+    label: Draft a timely-filing appeal with the proof
+    detail: If proof of timely filing exists, prepare an appeal packet for human review. Not submitted by this tool.
+    owner: Appeals specialist
+    kind: appeal
+    draft_only: true
+  - id: REVIEW_WRITE_OFF
+    label: Refer for write-off review if no proof exists
+    detail: If no proof of timely filing can be found, refer the balance to the person who approves adjustments. This tool does not write anything off.
+    owner: Revenue cycle manager
+    kind: escalate
+
+  # ---- coding / billing ------------------------------------------------------------------------
+  - id: REVIEW_MODIFIER
+    label: Review the documentation and the modifier
+    detail: Check whether the service needs a modifier (or a different one) and whether the documentation supports it. Only add a modifier the documentation supports.
+    owner: Coding
+    kind: verify
+  - id: DRAFT_CORRECTED_CLAIM
+    label: Draft a corrected claim
+    detail: After the correction is confirmed, prepare a corrected claim for human review. Not submitted by this tool.
+    owner: Billing
+    kind: resubmit
+    draft_only: true
+  - id: REVIEW_CODING
+    label: Have coding review the line
+    detail: Compare the procedure code, units, modifiers, place of service and the documentation, and decide whether a correction or an appeal is appropriate.
+    owner: Coding
+    kind: verify
+  - id: REVIEW_BUNDLING
+    label: Review the code pairing against the payer's edit
+    detail: Find out which other service the payer bundled this one into. If the documentation shows a distinct service, a modifier correction or an appeal may be appropriate; if not, the adjustment may stand.
+    owner: Coding
+    kind: verify
+  - id: DRAFT_BUNDLING_APPEAL
+    label: Draft an appeal if the services were distinct
+    detail: Only if coding review finds the services were separate, prepare an appeal for human review. Not submitted by this tool.
+    owner: Appeals specialist
+    kind: appeal
+    draft_only: true
+
+  # ---- duplicates ------------------------------------------------------------------------------
+  - id: CHECK_ORIGINAL_CLAIM
+    label: Compare with the original claim
+    detail: Find the earlier claim the payer treated as the original and compare its status, payment and what was billed.
+    owner: Denials analyst
+    kind: verify
+  - id: CLOSE_TRUE_DUPLICATE
+    label: Close if it is a true duplicate
+    detail: If the earlier claim is confirmed as the same service, no appeal is needed. Record the finding and close the line.
+    owner: Denials analyst
+    kind: none
+  - id: DRAFT_SEPARATE_SERVICE_APPEAL
+    label: Draft a reconsideration if this is a separate service
+    detail: If the services were distinct (for example a repeated service that was medically appropriate), prepare a reconsideration or corrected claim for human review. Not submitted by this tool.
+    owner: Appeals specialist
+    kind: appeal
+    draft_only: true
+
+  # ---- coordination of benefits ----------------------------------------------------------------
+  - id: OBTAIN_PRIMARY_EOB
+    label: Obtain the primary payer's remittance
+    detail: Get the primary payer's explanation of benefits so the payment and adjustment details can be reported.
+    owner: Billing
+    kind: gather
+  - id: CORRECT_COB_AND_RESUBMIT
+    label: Draft a corrected claim with complete COB information
+    detail: Prepare a claim that reports the primary payer's payment and adjustments in the form this payer expects, for human review. Not submitted by this tool.
+    owner: Billing
+    kind: resubmit
+    draft_only: true
+  - id: CONFIRM_PAYER_ORDER
+    label: Confirm which payer is primary
+    detail: Check payer order with the patient-access team and the other payer, then bill in the right order.
+    owner: Patient access
+    kind: verify
+
+  # ---- provider data ---------------------------------------------------------------------------
+  - id: CORRECT_PROVIDER_IDS
+    label: Correct the provider identifiers
+    detail: Add or fix the missing or malformed rendering / billing NPI against your provider master data, and prepare the correction for human review.
+    owner: Billing
+    kind: correct
+  - id: VERIFY_PROVIDER_ENROLLMENT
+    label: Verify the provider's enrollment with this payer
+    detail: Confirm the rendering and billing providers are enrolled or credentialed with this payer for the date of service, and that the claim uses the right provider on file.
+    owner: Credentialing
+    kind: verify
+  - id: REVIEW_ENROLLMENT_GAP
+    label: Ask credentialing whether an enrollment is lapsed, pending or missing
+    detail: A provider on the claim is not on the enrollment list you supplied for this payer. Ask credentialing whether an enrollment is lapsed, still pending or was never filed, and whether the claim should have used a different provider. Do not assume which.
+    owner: Credentialing
+    kind: escalate
+  - id: FIX_CLAIM_DATA
+    label: Identify and correct the missing claim data
+    detail: Use the payer's remittance and remark text to find which data element was flagged, correct it at the source, and prepare a corrected claim for human review.
+    owner: Billing
+    kind: correct
+
+  # ---- clinical / documentation / benefits / network / other -----------------------------------
+  - id: CLINICAL_DOC_REVIEW
+    label: Send for clinical documentation review
+    detail: Medical necessity cannot be judged from this file (diagnosis and clinical data are not stored here). Route to clinical documentation or a physician advisor to review the record against the payer's criteria.
+    owner: Clinical documentation
+    kind: escalate
+  - id: GATHER_DOCUMENTATION
+    label: Gather and attach the requested documentation
+    detail: Find out exactly what the payer asked for, collect it from the record, and prepare it for human review before it is sent.
+    owner: Denials analyst
+    kind: gather
+  - id: CHECK_BENEFITS
+    label: Check the plan's benefits for this service
+    detail: Verify whether the service is a covered benefit under the member's plan and whether any limit has been reached, using the payer's benefit information.
+    owner: Patient access
+    kind: verify
+  - id: CHECK_NETWORK_STATUS
+    label: Check network status
+    detail: Confirm the provider's network participation for this plan and date of service, and whether any exception or continuity-of-care provision applies.
+    owner: Contracting
+    kind: verify
+  - id: CHECK_APPEAL_WINDOW
+    label: Confirm the appeal deadline and procedure
+    detail: Confirm the payer's appeal deadline and required procedure before doing any appeal work.
+    owner: Appeals specialist
+    kind: verify
