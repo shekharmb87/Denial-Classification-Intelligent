@@ -259,6 +259,7 @@ seconds throughout. For files near the limit, run the one-off steps and expect t
 
 ## Documentation
 
+- [docs/Denial_Intelligence_User_Guide.docx](docs/Denial_Intelligence_User_Guide.docx) — illustrated Word user guide for analysts, reviewers and admins.
 - [docs/security.md](docs/security.md) — what is protected, how, what is not, and a checklist before you rely on it.
 - [docs/root_cause_rules.md](docs/root_cause_rules.md) — every rule, hypothesis, check and action (generated from the rule files).
 - [docs/input_schema.md](docs/input_schema.md) — accepted columns (generated from code).
