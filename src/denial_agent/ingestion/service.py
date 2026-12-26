@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Tuple
 
 import pandas as pd
+from sqlalchemy import insert
 from sqlalchemy.orm import Session
 
 from denial_agent import config
@@ -109,22 +110,34 @@ def commit_batch(session: Session, prepared: PreparedBatch, username: str) -> Up
     session.add(batch)
     session.flush()
 
-    for invoice_number, group in prepared.valid_df.groupby("invoice_number", sort=False):
+    # One pass over plain Python records, then one flush for the invoices and bulk inserts for the rest. (Grouping with pandas
+    # and flushing per invoice took minutes on a 100,000-line file.)
+    by_invoice: Dict[object, List[Dict[str, object]]] = {}
+    for rec in prepared.valid_df.to_dict("records"):
+        by_invoice.setdefault(rec["invoice_number"], []).append(rec)
+
+    invoices: List[Invoice] = []
+    for recs in by_invoice.values():
         header: Dict[str, object] = {}
         for col in INVOICE_COLUMNS:
             # Blank on one line but present on a sibling line: take the first non-blank value.
-            non_blank = [v for v in (_none_if_blank(x) for x in group[col]) if v is not None]
+            non_blank = [v for v in (_none_if_blank(r[col]) for r in recs) if v is not None]
             header[col] = non_blank[0] if non_blank else None
-        invoice = Invoice(batch_id=batch.id, payer_key=group["payer_key"].iloc[0], **header)
-        session.add(invoice)
-        session.flush()
-        for rec in group.to_dict("records"):
-            fields = {col: _none_if_blank(rec[col]) for col in LINE_COLUMNS}
-            session.add(InvoiceLineDenial(invoice_id=invoice.id, source_row=int(rec["source_row"]), **fields))
+        invoices.append(Invoice(batch_id=batch.id, payer_key=recs[0]["payer_key"], **header))
+    session.add_all(invoices)
+    session.flush()                                          # gives every invoice its id in one round of inserts
 
-    session.add_all(ValidationIssue(
-        batch_id=batch.id, source_row=i.row, invoice_number=i.invoice_number, field=i.field,
-        severity=i.severity, code=i.code, message=i.message) for i in prepared.issues)
+    line_rows = []
+    for invoice, recs in zip(invoices, by_invoice.values()):
+        for rec in recs:
+            fields = {col: _none_if_blank(rec[col]) for col in LINE_COLUMNS}
+            line_rows.append(dict(invoice_id=invoice.id, source_row=int(rec["source_row"]), **fields))
+    if line_rows:
+        session.execute(insert(InvoiceLineDenial.__table__), line_rows)
+    if prepared.issues:
+        session.execute(insert(ValidationIssue.__table__), [dict(
+            batch_id=batch.id, source_row=i.row, invoice_number=i.invoice_number, field=i.field,
+            severity=i.severity, code=i.code, message=i.message) for i in prepared.issues])
     repository.audit(session, username, "upload_committed",
                      "batch {} file={} loaded={} rejected={}".format(
                          batch.id, prepared.file_name, batch.loaded_rows, batch.rejected_rows))

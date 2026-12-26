@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 import streamlit as st
+from ui_common import md_safe
 
 from denial_agent.ai import client as ai_client
 from denial_agent.ai import redact
@@ -18,7 +19,7 @@ LABEL = ("**AI-generated text.** Written by a language model from a de-identifie
 
 def _bullets(items: List[str]) -> None:
     for item in items:
-        st.markdown("- " + item)
+        st.markdown("- " + md_safe(item))
 
 
 def render(v: Dict[str, Any], sections: List[tuple], lead_key: str) -> None:
@@ -26,7 +27,7 @@ def render(v: Dict[str, Any], sections: List[tuple], lead_key: str) -> None:
     data = v["data"]
     with st.container(border=True):
         st.caption(":material/smart_toy: " + LABEL)
-        st.markdown(data[lead_key])
+        st.markdown(md_safe(data[lead_key]))
         for title, key in sections:
             if data.get(key):
                 st.markdown("**{}**".format(title))

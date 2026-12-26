@@ -5,6 +5,7 @@ import datetime as dt
 import charts
 import pandas as pd
 import streamlit as st
+import cached
 import theme
 from ui_common import csv_download, current_user, require
 
@@ -30,7 +31,8 @@ if not batches:
 
 batch_id = options[st.selectbox("Batch", list(options))]
 with session_scope() as session:
-    data = an.line_frame(session, batch_id)
+    key = cached.token(session, batch_id)
+    data = an.line_frame(session, batch_id, frame=cached.analytics_frame(key, batch_id))
 frame = data.frame
 if frame.empty:
     st.info("This batch has no lines.")

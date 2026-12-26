@@ -5,11 +5,12 @@ from dataclasses import dataclass
 from typing import Dict
 
 import pandas as pd
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, insert, select
 from sqlalchemy.orm import Session
 
 from denial_agent.classification import engine
 from denial_agent.db import repository
+from denial_agent.db.frames import read_frame
 from denial_agent.db.models import Classification, Invoice, InvoiceLineDenial
 from denial_agent.ingestion.schema import GROUP_CODE_LABELS
 from denial_agent.reference import service as reference
@@ -43,11 +44,11 @@ def classify_batch(session: Session, batch_id: int, username: str) -> ClassifyRe
     line_ids = select(InvoiceLineDenial.id).join(Invoice, Invoice.id == InvoiceLineDenial.invoice_id) \
         .where(Invoice.batch_id == batch_id)
     session.execute(delete(Classification).where(Classification.line_id.in_(line_ids)))
-    session.add_all(
-        Classification(line_id=int(lid), mapping_version_id=version.id, classified_by=username, **{
-            k: (None if v is None or (not isinstance(v, (bool, str)) and pd.isna(v)) else v)
-            for k, v in rec.items()})
-        for lid, rec in zip(lines["line_id"], result.to_dict("records")))
+    rows = [dict(line_id=int(lid), mapping_version_id=version.id, classified_by=username, **{
+                k: (None if v is None or (not isinstance(v, (bool, str)) and pd.isna(v)) else v) for k, v in rec.items()})
+            for lid, rec in zip(lines["line_id"], result.to_dict("records"))]
+    for i in range(0, len(rows), 10_000):                    # bulk insert in chunks; one ORM object per line was slow on big files
+        session.execute(insert(Classification.__table__), rows[i:i + 10_000])
     counts = result["status"].value_counts().to_dict()
     repository.audit(session, username, "classification_run",
                      "batch {} mapping v{} lines={} {}".format(batch_id, version.id, len(lines), counts))
@@ -58,23 +59,27 @@ def classify_batch(session: Session, batch_id: int, username: str) -> ClassifyRe
 
 def classified_lines_df(session: Session, batch_id: int) -> pd.DataFrame:
     """One row per denial line with its classification (empty frame if never classified)."""
-    stmt = (select(Invoice, InvoiceLineDenial, Classification)
+    stmt = (select(Invoice.invoice_number, Invoice.payer_name, InvoiceLineDenial.line_number, InvoiceLineDenial.cpt_hcpcs,
+                   InvoiceLineDenial.group_code, InvoiceLineDenial.carc, InvoiceLineDenial.rarc,
+                   InvoiceLineDenial.outstanding_balance, Classification.status, Classification.category_group,
+                   Classification.category, Classification.subcategory, Classification.is_denial, Classification.matched_by,
+                   Classification.generic, Classification.needs_rarc_rule, Classification.suggested_action,
+                   Classification.candidates, Classification.mapping_version_id.label("mapping_version"))
+            .select_from(Invoice)
             .join(InvoiceLineDenial, InvoiceLineDenial.invoice_id == Invoice.id)
             .join(Classification, Classification.line_id == InvoiceLineDenial.id)
             .where(Invoice.batch_id == batch_id).order_by(Invoice.invoice_number, InvoiceLineDenial.line_number))
-    records = []
-    for inv, line, cl in session.execute(stmt):
-        records.append({
-            "invoice_number": inv.invoice_number, "payer_name": inv.payer_name, "line_number": line.line_number,
-            "cpt_hcpcs": line.cpt_hcpcs, "group_code": line.group_code,
-            "adjustment_group": GROUP_CODE_LABELS.get(line.group_code, line.group_code),
-            "carc": line.carc, "rarc": line.rarc or "", "outstanding_balance": line.outstanding_balance,
-            "status": cl.status, "category_group": cl.category_group, "category": cl.category,
-            "subcategory": cl.subcategory, "is_denial": cl.is_denial or "", "matched_by": cl.matched_by,
-            "generic": bool(cl.generic), "needs_rarc_rule": bool(cl.needs_rarc_rule),
-            "suggested_action": cl.suggested_action, "candidates": cl.candidates,
-            "mapping_version": cl.mapping_version_id})
-    return pd.DataFrame(records)
+    df = read_frame(session, stmt)
+    if df.empty:
+        return pd.DataFrame()
+    df["adjustment_group"] = [GROUP_CODE_LABELS.get(g, g) for g in df["group_code"]]
+    df["rarc"] = df["rarc"].fillna("")
+    df["is_denial"] = df["is_denial"].fillna("")
+    df["generic"] = df["generic"].eq(True)
+    df["needs_rarc_rule"] = df["needs_rarc_rule"].eq(True)
+    return df[["invoice_number", "payer_name", "line_number", "cpt_hcpcs", "group_code", "adjustment_group", "carc", "rarc",
+               "outstanding_balance", "status", "category_group", "category", "subcategory", "is_denial", "matched_by", "generic",
+               "needs_rarc_rule", "suggested_action", "candidates", "mapping_version"]]
 
 
 def unclassified_line_count(session: Session, batch_id: int) -> int:

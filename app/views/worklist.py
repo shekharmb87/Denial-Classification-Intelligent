@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import pandas as pd
 import streamlit as st
+import cached
 import theme
-from ui_common import csv_download, current_user, require
+from ui_common import csv_download, current_user, require, show_rows
 
 from denial_agent.auth import users
 from denial_agent.db import repository
@@ -74,7 +75,8 @@ for reason in reasons:
     st.warning(reason + " Rebuild the worklist (re-run the analysis first if it says so) to refresh the ranking.")
 
 with session_scope() as session:
-    df = pz.worklist_df(session, run_info[0])
+    key = cached.token(session, batch_id)
+df = cached.worklist(key, batch_id, run_info[0])
 
 money = lambda frame: "${:,.0f}".format(float(frame["outstanding_balance"].fillna(0).sum()))  # noqa: E731
 urgent = df[df["tier"] == scoring.URGENT]
@@ -108,7 +110,7 @@ with tab_list:
         view = view[view["category_group"].isin(pick_group)]
     st.caption("{:,} line(s), in the order to work them: lane first, then score.".format(len(view)))
     shown = view.drop(columns=["tier", "line_id", "adjustment_group"])
-    st.dataframe(shown, hide_index=True, width="stretch", column_config={
+    show_rows(shown, column_config={
         "outstanding_balance": st.column_config.NumberColumn("outstanding $", format="$%.2f"),
         "score": st.column_config.NumberColumn(format="%.1f", help="0-100"),
         "days_left": st.column_config.NumberColumn("days left to appeal", help="Negative = passed")})

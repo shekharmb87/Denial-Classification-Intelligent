@@ -4,12 +4,16 @@ Run:  streamlit run app/main.py
 """
 from __future__ import annotations
 
+import logging
+
 import streamlit as st
 import streamlit_authenticator as stauth
+from sqlalchemy.exc import OperationalError
+from streamlit_authenticator.utilities.exceptions import LoginError
 
 import theme
 from denial_agent import config
-from denial_agent.auth import users
+from denial_agent.auth import throttle, users
 from denial_agent.db import repository
 from denial_agent.db.session import init_db, session_scope
 
@@ -19,6 +23,7 @@ init_db()
 with session_scope() as session:
     any_user = users.has_any_user(session)
     credentials = users.credentials(session)
+    failures_before = throttle.seed(session, credentials)      # failed-attempt counts persist across sessions
     provider = repository.get_provider_name(session)
 
 theme.inject_css()
@@ -45,13 +50,24 @@ with gate.container():
         st.markdown('<div class="di-signin-title">Welcome back</div>'
                     '<div class="di-muted">Sign in to continue. Accounts are created by an administrator.</div>',
                     unsafe_allow_html=True)
-        authenticator.login(location="main", fields={"Form name": "Sign in"})
+        try:
+            authenticator.login(location="main", fields={"Form name": "Sign in"},
+                                max_login_attempts=throttle.MAX_FAILURES)
+        except LoginError:                                      # too many wrong passwords for this username
+            st.session_state["authentication_status"] = False
+            st.session_state["_locked_notice"] = True
+        finally:                                                # keep what the form counted, and audit it
+            with session_scope() as session:
+                throttle.record(session, credentials, failures_before)
     status = st.session_state.get("authentication_status")
     if status is not True:
         with left:
             theme.sign_in_hero(provider)
         with right:
-            if status is False:
+            if st.session_state.pop("_locked_notice", False):
+                st.error("Too many failed attempts for that account. Try again in {} minutes, or ask an administrator "
+                         "to unlock it.".format(throttle.LOCKOUT_MINUTES))
+            elif status is False:
                 st.error("Username or password is incorrect.")
         st.stop()
 gate.empty()
@@ -88,4 +104,8 @@ pages = [
 ]
 if users.can(role, "admin"):
     pages.append(st.Page("views/admin.py", title="Admin", icon=theme.NAV_ICONS["admin"]))
-st.navigation(pages).run()
+try:
+    st.navigation(pages).run()
+except OperationalError:                 # e.g. "database is locked" while someone else is writing
+    logging.getLogger("denial_agent").exception("database error on a page")
+    st.error("The database is busy or unavailable right now. Wait a moment and try again; if it keeps happening, tell an administrator.")

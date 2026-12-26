@@ -4,7 +4,7 @@ import hashlib
 
 import streamlit as st
 import theme
-from ui_common import csv_download, current_user, render_report, require
+from ui_common import csv_download, current_user, md_safe, render_report, require, show_rows
 
 from denial_agent import config
 from denial_agent.db.session import session_scope
@@ -30,7 +30,7 @@ if uploaded.name.lower().endswith((".xlsx", ".xlsm")):
     try:
         sheets = loader.excel_sheet_names(data)
     except loader.LoadError as exc:
-        st.error(str(exc))
+        st.error(md_safe(exc))
         st.stop()
     sheet = st.selectbox("Sheet", sheets) if len(sheets) > 1 else sheets[0]
 
@@ -43,7 +43,7 @@ if not cached or cached[0] != file_key:
         with st.spinner("Validating..."):
             prepared = service.prepare_batch(uploaded.name, data, sheet, rule_keys)
     except loader.LoadError as exc:
-        st.error(str(exc))
+        st.error(md_safe(exc))
         st.stop()
     st.session_state["prepared"] = (file_key, prepared)
 else:
@@ -68,7 +68,7 @@ render_report(prepared.issues_df(), prepared.completeness, prepared.mapped, prep
 
 if len(prepared.rejected_df):
     with st.expander("Held-back rows ({:,})".format(len(prepared.rejected_df))):
-        st.dataframe(prepared.rejected_df, hide_index=True, width="stretch")
+        show_rows(prepared.rejected_df)
         csv_download("Download held-back rows (CSV)", prepared.rejected_df, "held_back_rows.csv", key="dl_rejected")
 
 st.divider()

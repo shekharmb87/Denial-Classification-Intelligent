@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from denial_agent import config
+from denial_agent.db.frames import read_frame
 from denial_agent.ingestion.validator import npi_checksum_ok
 from denial_agent.db.models import (
     AppSetting,
@@ -69,12 +70,10 @@ def list_batches(session: Session) -> List[UploadBatch]:
 
 
 def batch_issues_df(session: Session, batch_id: int) -> pd.DataFrame:
-    rows = session.scalars(select(ValidationIssue).where(ValidationIssue.batch_id == batch_id)
-                           .order_by(ValidationIssue.id)).all()
-    return pd.DataFrame(
-        [{"severity": r.severity, "code": r.code, "row": r.source_row, "invoice_number": r.invoice_number,
-          "field": r.field, "message": r.message} for r in rows],
-        columns=["severity", "code", "row", "invoice_number", "field", "message"])
+    stmt = (select(ValidationIssue.severity, ValidationIssue.code, ValidationIssue.source_row.label("row"),
+                   ValidationIssue.invoice_number, ValidationIssue.field, ValidationIssue.message)
+            .where(ValidationIssue.batch_id == batch_id).order_by(ValidationIssue.id))
+    return read_frame(session, stmt)
 
 
 def batch_summary(batch: UploadBatch) -> Dict:
@@ -83,14 +82,14 @@ def batch_summary(batch: UploadBatch) -> Dict:
 
 def batch_lines_df(session: Session, batch_id: int) -> pd.DataFrame:
     """Line-level view joined with invoice header (used by later analytics milestones)."""
-    stmt = (select(Invoice, InvoiceLineDenial).join(InvoiceLineDenial, InvoiceLineDenial.invoice_id == Invoice.id)
-            .where(Invoice.batch_id == batch_id))
-    records = []
-    for inv, line in session.execute(stmt):
-        rec = {c.name: getattr(inv, c.name) for c in Invoice.__table__.columns}
-        rec.update({c.name: getattr(line, c.name) for c in InvoiceLineDenial.__table__.columns})
-        records.append(rec)
-    return pd.DataFrame(records)
+    columns = {}
+    for c in Invoice.__table__.columns:
+        columns[c.name] = c
+    for c in InvoiceLineDenial.__table__.columns:                 # a line's own value wins over an invoice column of the same name
+        columns[c.name] = c
+    stmt = (select(*[col.label(name) for name, col in columns.items()]).select_from(Invoice)
+            .join(InvoiceLineDenial, InvoiceLineDenial.invoice_id == Invoice.id).where(Invoice.batch_id == batch_id))
+    return read_frame(session, stmt)
 
 
 # ---- payer rules --------------------------------------------------------------------------

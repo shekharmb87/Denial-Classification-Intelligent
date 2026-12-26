@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from denial_agent import config
 from denial_agent.db import repository
-from denial_agent.db.models import User
+from denial_agent.db.models import LoginThrottle, User
 
 MIN_PASSWORD_LEN = 10
 MAX_PASSWORD_BYTES = 72  # bcrypt limit
@@ -69,6 +69,9 @@ def set_password(session: Session, username: str, new_password: str, actor: str)
     user = _get(session, username)
     user.password_hash = hash_password(new_password)
     repository.audit(session, actor, "password_reset", username)
+    row = session.get(LoginThrottle, user.username)         # a reset also lifts any lock-out
+    if row is not None:
+        row.failures, row.last_failure_at = 0, None
 
 
 def set_active(session: Session, username: str, active: bool, actor: str) -> None:

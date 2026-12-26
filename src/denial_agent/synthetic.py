@@ -43,10 +43,12 @@ def payer_rules_sample() -> pd.DataFrame:
 def enrollment_sample(claims: pd.DataFrame, drop_every: int = 12) -> pd.DataFrame:
     """A SYNTHETIC enrollment list built from the NPIs in `claims`: every payer/NPI pair seen, except every
     `drop_every`-th one, so a demo shows both enrolled and not-enrolled providers. Not real enrollment data."""
-    seen = []
+    seen: list = []
+    seen_set: set = set()                 # a set for the membership test: a list made this quadratic on big files
     for payer, rendering, billing in claims[["payer_name", "rendering_npi", "billing_npi"]].itertuples(index=False):
         for npi in (rendering, billing):
-            if npi and (payer, npi) not in seen:
+            if npi and (payer, npi) not in seen_set:
+                seen_set.add((payer, npi))
                 seen.append((payer, npi))
     kept = [pair for i, pair in enumerate(seen, start=1) if not (drop_every and i % drop_every == 0)]
     return pd.DataFrame([{"payer_name": p, "npi": n, "note": "SYNTHETIC placeholder - not real enrollment data"}

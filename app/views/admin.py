@@ -10,7 +10,7 @@ import theme
 from ui_common import csv_download, current_user, require
 
 from denial_agent import auditing, config
-from denial_agent.auth import users
+from denial_agent.auth import throttle, users
 from denial_agent.db import repository
 from denial_agent.db.session import session_scope
 from denial_agent.ingestion.schema import PAYER_TYPES
@@ -127,8 +127,11 @@ with tab_review:
 with tab_users:
     with session_scope() as session:
         rows = [{"username": u.username, "name": u.display_name, "role": u.role, "active": u.active,
-                 "created": u.created_at.strftime("%Y-%m-%d")} for u in users.list_users(session)]
+                 "locked": throttle.is_locked(session, u.username), "created": u.created_at.strftime("%Y-%m-%d")}
+                for u in users.list_users(session)]
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    st.caption("After {} wrong passwords in a row an account is locked for {} minutes (it unlocks itself). "
+               "Failures and lock-outs are in the audit log.".format(throttle.MAX_FAILURES, throttle.LOCKOUT_MINUTES))
 
     st.subheader("Create user")
     with st.form("create_user", clear_on_submit=True):
@@ -145,12 +148,12 @@ with tab_users:
             except ValueError as exc:
                 st.error(str(exc))
 
-    st.subheader("Reset password / activate / deactivate")
+    st.subheader("Reset password / activate / deactivate / unlock")
     names = [r["username"] for r in rows]
     if names:
         target = st.selectbox("User", names, key="target_user")
         reset_pw = st.text_input("New password", type="password", key="reset_pw")
-        b1, b2, b3 = st.columns(3)
+        b1, b2, b3, b4 = st.columns(4)
         try:
             if b1.button("Reset password"):
                 with session_scope() as session:
@@ -164,6 +167,10 @@ with tab_users:
                 with session_scope() as session:
                     users.set_active(session, target, True, actor)
                 st.success("Activated '{}'.".format(target))
+            if b4.button("Unlock"):
+                with session_scope() as session:
+                    cleared = throttle.clear(session, target, actor)
+                st.success("Unlocked '{}'.".format(target) if cleared else "'{}' is not locked out.".format(target))
         except ValueError as exc:
             st.error(str(exc))
 

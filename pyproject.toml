@@ -10,10 +10,11 @@ requires-python = ">=3.9"
 dependencies = [
     "pandas>=2.0",
     "openpyxl>=3.1",
-    "sqlalchemy>=2.0",
+    "sqlalchemy>=2.0,<3",
     "pyyaml>=6.0",
-    "streamlit>=1.40",
-    "streamlit-authenticator>=0.4",
+    "streamlit>=1.50,<2",                  # the pages use st.navigation, st.logo and width="stretch"
+    "streamlit-authenticator>=0.4.2,<0.5", # sign-in lockout reads its failed_login_attempts counter
+    "altair>=5.0,<6",
     "bcrypt>=4.0",
     "python-dotenv>=1.0",
     "anthropic>=0.125,<1",      # 1.x needs Python 3.10+; this project supports 3.9

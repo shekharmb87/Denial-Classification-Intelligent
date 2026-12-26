@@ -7,10 +7,11 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
-from sqlalchemy import func, select
+from sqlalchemy import func, insert, select
 from sqlalchemy.orm import Session
 
 from denial_agent.db import repository
+from denial_agent.db.frames import read_frame
 from denial_agent.db.models import (AnalysisLine, AnalysisRun, Invoice, InvoiceLineDenial, PriorityItem, PriorityRun,
                                     Recommendation)
 from denial_agent.ingestion.schema import GROUP_CODE_LABELS
@@ -37,19 +38,21 @@ def _inputs(session: Session, analysis_run: AnalysisRun) -> List[scoring.LineInp
     same context code the root-cause engine used, so the two pages can never disagree about a deadline."""
     df = rc.analysis_frame(session, analysis_run.batch_id)
     contexts = {c.line_id: c for c in ctx_mod.build_contexts(df, rc.payer_rules(session), analysis_run.as_of)}
-    first = {r.line_id: r for r in session.scalars(select(Recommendation).where(
-        Recommendation.run_id == analysis_run.id, Recommendation.seq == 1))}
+    first = {line_id: (label, owner) for line_id, label, owner in session.execute(
+        select(Recommendation.line_id, Recommendation.label, Recommendation.owner).where(
+            Recommendation.run_id == analysis_run.id, Recommendation.seq == 1))}
     out = []
-    for al in session.scalars(select(AnalysisLine).where(AnalysisLine.run_id == analysis_run.id)):
-        if al.outcome == m.NON_DENIAL or al.line_id not in contexts:
+    for line_id, outcome, primary_status in session.execute(
+            select(AnalysisLine.line_id, AnalysisLine.outcome, AnalysisLine.primary_status).where(
+                AnalysisLine.run_id == analysis_run.id)):
+        if outcome == m.NON_DENIAL or line_id not in contexts:
             continue
-        ctx = contexts[al.line_id]
-        rec = first.get(al.line_id)
+        ctx = contexts[line_id]
+        label, owner = first.get(line_id, ("", ""))
         out.append(scoring.LineInput(
-            line_id=al.line_id, outcome=al.outcome, primary_status=al.primary_status,
+            line_id=line_id, outcome=outcome, primary_status=primary_status,
             outstanding_balance=ctx.value("outstanding_balance"), appeal_deadline=ctx.value("appeal_deadline"),
-            appeal_days_remaining=ctx.value("appeal_days_remaining"),
-            first_action=rec.label if rec else "", owner=rec.owner if rec else ""))
+            appeal_days_remaining=ctx.value("appeal_days_remaining"), first_action=label, owner=owner))
     return out
 
 
@@ -72,14 +75,17 @@ def build_worklist(session: Session, batch_id: int, username: str, policy: Optio
                       items=len(scored), counts_json=json.dumps(dict(counts)))
     session.add(run)
     session.flush()
+    item_rows = []
     for s in scored:
         i = by_id[s.line_id]
-        session.add(PriorityItem(
+        item_rows.append(dict(
             run_id=run.id, line_id=s.line_id, rank=s.rank, tier=s.tier, score=s.score,
             outstanding_balance=i.outstanding_balance, appeal_deadline=i.appeal_deadline,
             appeal_days_remaining=i.appeal_days_remaining, primary_status=i.primary_status,
             first_action=i.first_action or None, owner=i.owner or None,
             components_json=json.dumps(s.components(policy)), reasons_json=json.dumps(s.reasons)))
+    for start in range(0, len(item_rows), 10_000):           # bulk insert in chunks
+        session.execute(insert(PriorityItem.__table__), item_rows[start:start + 10_000])
     repository.audit(session, username, "worklist_built", "batch {} priority run {} from analysis run {} items={} {}".format(
         batch_id, run.id, analysis_run.id, len(scored), dict(counts)))
     session.flush()
@@ -113,30 +119,39 @@ def _loads(text: Optional[str]) -> Any:
 
 def worklist_df(session: Session, run_id: int) -> pd.DataFrame:
     """One row per ranked line, in rank order, for tables and export."""
-    stmt = (select(PriorityItem, Invoice, InvoiceLineDenial)
-            .join(InvoiceLineDenial, InvoiceLineDenial.id == PriorityItem.line_id)
-            .join(Invoice, Invoice.id == InvoiceLineDenial.invoice_id)
-            .where(PriorityItem.run_id == run_id).order_by(PriorityItem.rank))
-    cause: Dict[int, str] = {}
-    group: Dict[int, str] = {}
     run = session.get(PriorityRun, run_id)
     results = rc.line_results_df(session, run.analysis_run_id) if run else pd.DataFrame()
+    cause: Dict[int, str] = {}
+    group: Dict[int, str] = {}
     if not results.empty:
         cause = dict(zip(results["line_id"], results["most_likely_cause"]))
         group = dict(zip(results["line_id"], results["category_group"]))
-    records = []
-    for item, inv, line in session.execute(stmt):
-        records.append({
-            "rank": item.rank, "lane": scoring.TIER_LABELS[item.tier], "tier": item.tier, "score": item.score,
-            "invoice_number": inv.invoice_number, "line_number": line.line_number, "cpt_hcpcs": line.cpt_hcpcs,
-            "payer_name": inv.payer_name, "carc": line.carc, "rarc": line.rarc or "",
-            "adjustment_group": GROUP_CODE_LABELS.get(line.group_code, line.group_code),
-            "category_group": group.get(line.id, ""), "outstanding_balance": item.outstanding_balance,
-            "appeal_deadline": item.appeal_deadline, "days_left": item.appeal_days_remaining,
-            "cause_status": item.primary_status or "", "most_likely_cause": cause.get(line.id, ""),
-            "first_step": item.first_action or "", "owner": item.owner or "",
-            "why": " | ".join(_loads(item.reasons_json)), "line_id": line.id})
-    return pd.DataFrame(records)
+    stmt = (select(PriorityItem.rank, PriorityItem.tier, PriorityItem.score, Invoice.invoice_number, InvoiceLineDenial.line_number,
+                   InvoiceLineDenial.cpt_hcpcs, Invoice.payer_name, InvoiceLineDenial.carc, InvoiceLineDenial.rarc,
+                   InvoiceLineDenial.group_code, PriorityItem.outstanding_balance, PriorityItem.appeal_deadline,
+                   PriorityItem.appeal_days_remaining.label("days_left"), PriorityItem.primary_status.label("cause_status"),
+                   PriorityItem.first_action.label("first_step"), PriorityItem.owner, PriorityItem.reasons_json,
+                   InvoiceLineDenial.id.label("line_id"))
+            .select_from(PriorityItem)
+            .join(InvoiceLineDenial, InvoiceLineDenial.id == PriorityItem.line_id)
+            .join(Invoice, Invoice.id == InvoiceLineDenial.invoice_id)
+            .where(PriorityItem.run_id == run_id).order_by(PriorityItem.rank))
+    df = read_frame(session, stmt)
+    if df.empty:
+        return pd.DataFrame()
+    ids = df["line_id"]
+    df["lane"] = [scoring.TIER_LABELS[t] for t in df["tier"]]
+    df["rarc"] = df["rarc"].fillna("")
+    df["adjustment_group"] = [GROUP_CODE_LABELS.get(g, g) for g in df["group_code"]]
+    df["category_group"] = [group.get(i, "") for i in ids]
+    df["cause_status"] = df["cause_status"].fillna("")
+    df["most_likely_cause"] = [cause.get(i, "") for i in ids]
+    df["first_step"] = df["first_step"].fillna("")
+    df["owner"] = df["owner"].fillna("")
+    df["why"] = [" | ".join(_loads(r)) for r in df["reasons_json"]]
+    return df[["rank", "lane", "tier", "score", "invoice_number", "line_number", "cpt_hcpcs", "payer_name", "carc", "rarc",
+               "adjustment_group", "category_group", "outstanding_balance", "appeal_deadline", "days_left", "cause_status",
+               "most_likely_cause", "first_step", "owner", "why", "line_id"]]
 
 
 def line_breakdown(session: Session, run_id: int, line_id: int) -> Optional[Dict[str, Any]]:

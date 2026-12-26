@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import pandas as pd
 import streamlit as st
+import cached
 import theme
-from ui_common import csv_download, current_user, require
+from ui_common import csv_download, current_user, require, show_rows
 
 from denial_agent.auth import users
 from denial_agent.classification import service as classify
@@ -36,8 +37,9 @@ else:
 batch_id = options[st.selectbox("Batch", list(options))]
 
 with session_scope() as session:
-    df = classify.classified_lines_df(session, batch_id)
+    key = cached.token(session, batch_id)
     pending = classify.unclassified_line_count(session, batch_id)
+df = cached.classified(key, batch_id)
 
 used_versions = set(df["mapping_version"]) if len(df) else set()
 stale = bool(active_info) and len(df) > 0 and used_versions != {active_info[0]}
@@ -168,5 +170,5 @@ with tab_lines:
         view = view[view["is_denial"].isin(pick_den)]
     st.caption("{:,} line(s). 'suggested_action' is the generic playbook step from your mapping file for this code. "
                "It is not evidence about this particular claim.".format(len(view)))
-    st.dataframe(view.drop(columns=["candidates"]), hide_index=True, width="stretch")
+    show_rows(view.drop(columns=["candidates"]))
     csv_download("Download classified lines (CSV)", view, "classified_lines.csv", key="dl_lines")

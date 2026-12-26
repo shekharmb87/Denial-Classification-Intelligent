@@ -8,11 +8,12 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
-from sqlalchemy import func, select
+from sqlalchemy import func, insert, select
 from sqlalchemy.orm import Session
 
 from denial_agent.classification import service as classification
 from denial_agent.db import repository
+from denial_agent.db.frames import read_frame
 from denial_agent.db.models import (AnalysisLine, AnalysisRun, Classification, Invoice, InvoiceLineDenial, PayerRule,
                                     ProviderEnrollment, Recommendation, RootCauseHypothesis)
 from denial_agent.ingestion.schema import GROUP_CODE_LABELS
@@ -20,6 +21,8 @@ from denial_agent.rootcause import context as ctx_mod
 from denial_agent.rootcause import engine
 from denial_agent.rootcause import model as m
 from denial_agent.rootcause.rules import RuleSet, get_ruleset
+
+INSERT_CHUNK = 10_000      # rows per bulk insert
 
 
 class NotClassified(ValueError):
@@ -40,20 +43,24 @@ def payer_rules(session: Session) -> Dict[str, Dict[str, Any]]:
 
 def analysis_frame(session: Session, batch_id: int) -> pd.DataFrame:
     """Invoice header + line + classification, one row per line (only classified lines)."""
-    stmt = (select(Invoice, InvoiceLineDenial, Classification)
+    columns: Dict[str, Any] = {}
+    for c in Invoice.__table__.columns:
+        columns[c.name] = c
+    for c in InvoiceLineDenial.__table__.columns:                 # a line's own value wins over an invoice column of the same name
+        columns[c.name] = c
+    columns.update(line_id=InvoiceLineDenial.id, invoice_id=Invoice.id, status=Classification.status,
+                   category=Classification.category, subcategory=Classification.subcategory,
+                   category_group=Classification.category_group, is_denial=Classification.is_denial,
+                   needs_rarc_rule=Classification.needs_rarc_rule, suggested_action=Classification.suggested_action,
+                   mapping_version_id=Classification.mapping_version_id)
+    stmt = (select(*[col.label(name) for name, col in columns.items()])
+            .select_from(Invoice)
             .join(InvoiceLineDenial, InvoiceLineDenial.invoice_id == Invoice.id)
             .join(Classification, Classification.line_id == InvoiceLineDenial.id)
             .where(Invoice.batch_id == batch_id).order_by(Invoice.invoice_number, InvoiceLineDenial.line_number))
-    records = []
-    for inv, line, cl in session.execute(stmt):
-        rec = {c.name: getattr(inv, c.name) for c in Invoice.__table__.columns}
-        rec.update({c.name: getattr(line, c.name) for c in InvoiceLineDenial.__table__.columns})
-        rec.update(line_id=line.id, invoice_id=inv.id, status=cl.status, category=cl.category,
-                   subcategory=cl.subcategory, category_group=cl.category_group, is_denial=cl.is_denial,
-                   needs_rarc_rule=bool(cl.needs_rarc_rule), suggested_action=cl.suggested_action,
-                   mapping_version_id=cl.mapping_version_id)
-        records.append(rec)
-    return pd.DataFrame(records)
+    df = read_frame(session, stmt)
+    df["needs_rarc_rule"] = df["needs_rarc_rule"].eq(True)            # None / NaN -> False
+    return df
 
 
 def analyse_frame(df: pd.DataFrame, payer_rules: Dict[str, Dict[str, Any]], as_of: dt.date,
@@ -88,20 +95,27 @@ def run_analysis(session: Session, batch_id: int, username: str, as_of: Optional
     session.add(run)
     session.flush()
 
+    # Bulk inserts in chunks: one ORM object per line / hypothesis / step used a great deal of time and memory on big batches.
+    line_rows: List[Dict[str, Any]] = []
+    hyp_rows: List[Dict[str, Any]] = []
+    rec_rows: List[Dict[str, Any]] = []
     for a in analyses:
-        session.add(AnalysisLine(run_id=run.id, line_id=a.line_id, outcome=a.outcome, primary_status=a.primary_status,
-                                 primary_hypothesis_id=a.primary_hypothesis_id,
-                                 warnings_json=json.dumps(a.warnings) if a.warnings else None))
+        line_rows.append(dict(run_id=run.id, line_id=a.line_id, outcome=a.outcome, primary_status=a.primary_status,
+                              primary_hypothesis_id=a.primary_hypothesis_id,
+                              warnings_json=json.dumps(a.warnings) if a.warnings else None))
         for h in a.hypotheses:
-            session.add(RootCauseHypothesis(
+            hyp_rows.append(dict(
                 run_id=run.id, line_id=a.line_id, rule_id=h.rule_id, hypothesis_id=h.hypothesis_id,
                 statement=h.statement, status=h.status, rank=h.rank, is_primary=h.is_primary,
                 evidence_json=_dumps(h.evidence), missing_json=_dumps(h.missing)))
         for r in a.recommendations:
-            session.add(Recommendation(
+            rec_rows.append(dict(
                 run_id=run.id, line_id=a.line_id, seq=r.seq, action_id=r.action_id, label=r.label, detail=r.detail,
                 owner=r.owner, kind=r.kind, draft_only=r.draft_only, source=r.source, hypothesis_id=r.hypothesis_id,
                 rationale=r.rationale, evidence_json=_dumps(r.evidence), missing_json=_dumps(r.missing)))
+    for model, rows in ((AnalysisLine, line_rows), (RootCauseHypothesis, hyp_rows), (Recommendation, rec_rows)):
+        for i in range(0, len(rows), INSERT_CHUNK):
+            session.execute(insert(model.__table__), rows[i:i + INSERT_CHUNK])
     repository.audit(session, username, "root_cause_run",
                      "batch {} run {} lines={} as_of={} {}".format(batch_id, run.id, len(analyses), as_of, dict(outcomes)))
     session.flush()
@@ -140,40 +154,49 @@ def _loads(text: Optional[str]) -> Any:
 def line_results_df(session: Session, run_id: int) -> pd.DataFrame:
     """One row per analysed line for tables and export."""
     run = session.get(AnalysisRun, run_id)
-    stmt = (select(AnalysisLine, Invoice, InvoiceLineDenial, Classification)
+    stmt = (select(InvoiceLineDenial.id.label("line_id"), Invoice.invoice_number, Invoice.payer_name,
+                   InvoiceLineDenial.line_number, InvoiceLineDenial.cpt_hcpcs, InvoiceLineDenial.carc, InvoiceLineDenial.rarc,
+                   InvoiceLineDenial.group_code, Classification.category_group, Classification.category,
+                   InvoiceLineDenial.outstanding_balance, AnalysisLine.outcome, AnalysisLine.primary_status,
+                   AnalysisLine.primary_hypothesis_id, AnalysisLine.warnings_json)
+            .select_from(AnalysisLine)
             .join(InvoiceLineDenial, InvoiceLineDenial.id == AnalysisLine.line_id)
             .join(Invoice, Invoice.id == InvoiceLineDenial.invoice_id)
             .join(Classification, Classification.line_id == InvoiceLineDenial.id)
             .where(AnalysisLine.run_id == run_id).order_by(Invoice.invoice_number, InvoiceLineDenial.line_number))
+    df = read_frame(session, stmt)
+
+    # Only the columns needed (not the large evidence JSON), and the missing-information JSON only for primary hypotheses.
     primary_text: Dict[int, str] = {}
     n_hyp: Counter = Counter()
     missing_fields: Dict[int, List[str]] = {}
-    for h in session.scalars(select(RootCauseHypothesis).where(RootCauseHypothesis.run_id == run_id)):
-        n_hyp[h.line_id] += 1
-        if h.rank == 1:
-            primary_text[h.line_id] = h.statement
-        if h.is_primary:
-            for mi in _loads(h.missing_json):
-                if mi["type"] == "field" and mi["label"] not in missing_fields.setdefault(h.line_id, []):
-                    missing_fields[h.line_id].append(mi["label"])
-    first_action: Dict[int, str] = {}
-    for r in session.scalars(select(Recommendation).where(Recommendation.run_id == run_id, Recommendation.seq == 1)):
-        first_action[r.line_id] = r.label
+    for line_id, rank, statement, is_primary, missing_json in session.execute(
+            select(RootCauseHypothesis.line_id, RootCauseHypothesis.rank, RootCauseHypothesis.statement,
+                   RootCauseHypothesis.is_primary, RootCauseHypothesis.missing_json).where(RootCauseHypothesis.run_id == run_id)):
+        n_hyp[line_id] += 1
+        if rank == 1:
+            primary_text[line_id] = statement
+        if is_primary:
+            for mi in _loads(missing_json):
+                if mi["type"] == "field" and mi["label"] not in missing_fields.setdefault(line_id, []):
+                    missing_fields[line_id].append(mi["label"])
+    first_action: Dict[int, str] = dict(session.execute(
+        select(Recommendation.line_id, Recommendation.label).where(Recommendation.run_id == run_id, Recommendation.seq == 1)).all())
 
-    records = []
-    for al, inv, line, cl in session.execute(stmt):
-        records.append({
-            "line_id": line.id, "invoice_number": inv.invoice_number, "payer_name": inv.payer_name,
-            "line_number": line.line_number, "cpt_hcpcs": line.cpt_hcpcs, "carc": line.carc, "rarc": line.rarc or "",
-            "adjustment_group": GROUP_CODE_LABELS.get(line.group_code, line.group_code),
-            "category_group": cl.category_group, "category": cl.category,
-            "outstanding_balance": line.outstanding_balance, "outcome": al.outcome,
-            "primary_status": al.primary_status or "", "primary_hypothesis": al.primary_hypothesis_id or "",
-            "most_likely_cause": primary_text.get(line.id, ""), "hypotheses": n_hyp.get(line.id, 0),
-            "missing_fields": "; ".join(missing_fields.get(line.id, [])),
-            "first_action": first_action.get(line.id, ""),
-            "warnings": " | ".join(_loads(al.warnings_json)), "as_of": run.as_of.isoformat() if run else ""})
-    return pd.DataFrame(records)
+    ids = df["line_id"]
+    df["rarc"] = df["rarc"].fillna("")
+    df["adjustment_group"] = [GROUP_CODE_LABELS.get(g, g) for g in df["group_code"]]
+    df["primary_status"] = df["primary_status"].fillna("")
+    df["primary_hypothesis"] = df["primary_hypothesis_id"].fillna("")
+    df["most_likely_cause"] = [primary_text.get(i, "") for i in ids]
+    df["hypotheses"] = [n_hyp.get(i, 0) for i in ids]
+    df["missing_fields"] = ["; ".join(missing_fields.get(i, [])) for i in ids]
+    df["first_action"] = [first_action.get(i, "") for i in ids]
+    df["warnings"] = [" | ".join(_loads(w)) for w in df["warnings_json"]]
+    df["as_of"] = run.as_of.isoformat() if run else ""
+    return df[["line_id", "invoice_number", "payer_name", "line_number", "cpt_hcpcs", "carc", "rarc", "adjustment_group",
+               "category_group", "category", "outstanding_balance", "outcome", "primary_status", "primary_hypothesis",
+               "most_likely_cause", "hypotheses", "missing_fields", "first_action", "warnings", "as_of"]]
 
 
 def line_detail(session: Session, run_id: int, line_id: int) -> Dict[str, Any]:
@@ -205,12 +228,12 @@ def missing_info_df(session: Session, run_id: int) -> pd.DataFrame:
     counter: Counter = Counter()
     why: Dict[str, str] = {}
     source: Dict[str, str] = {}
-    for h in session.scalars(select(RootCauseHypothesis).where(
+    for line_id, missing_json in session.execute(select(RootCauseHypothesis.line_id, RootCauseHypothesis.missing_json).where(
             RootCauseHypothesis.run_id == run_id, RootCauseHypothesis.is_primary.is_(True))):
-        for mi in _loads(h.missing_json):
-            if mi["type"] not in ("field", "policy") or (h.line_id, mi["key"]) in seen:
+        for mi in _loads(missing_json):
+            if mi["type"] not in ("field", "policy") or (line_id, mi["key"]) in seen:
                 continue
-            seen.add((h.line_id, mi["key"]))
+            seen.add((line_id, mi["key"]))
             counter[mi["label"]] += 1
             why.setdefault(mi["label"], mi["why"])
             source[mi["label"]] = "excluded by policy" if mi["type"] == "policy" else "in your file"
@@ -221,13 +244,15 @@ def missing_info_df(session: Session, run_id: int) -> pd.DataFrame:
 
 def recommendations_df(session: Session, run_id: int) -> pd.DataFrame:
     """Every recommendation with its line identifiers, for export."""
-    stmt = (select(Recommendation, Invoice, InvoiceLineDenial)
+    stmt = (select(Invoice.invoice_number, InvoiceLineDenial.line_number, Recommendation.seq, Recommendation.label.label("action"),
+                   Recommendation.owner, Recommendation.kind, Recommendation.draft_only, Recommendation.source,
+                   Recommendation.hypothesis_id.label("hypothesis"), Recommendation.rationale.label("why"),
+                   Recommendation.review_status)
+            .select_from(Recommendation)
             .join(InvoiceLineDenial, InvoiceLineDenial.id == Recommendation.line_id)
             .join(Invoice, Invoice.id == InvoiceLineDenial.invoice_id)
             .where(Recommendation.run_id == run_id).order_by(Invoice.invoice_number, InvoiceLineDenial.line_number,
                                                              Recommendation.seq))
-    return pd.DataFrame([{
-        "invoice_number": inv.invoice_number, "line_number": line.line_number, "seq": r.seq, "action": r.label,
-        "owner": r.owner, "kind": r.kind, "draft_only": r.draft_only, "source": r.source,
-        "hypothesis": r.hypothesis_id or "", "why": r.rationale, "review_status": r.review_status}
-        for r, inv, line in session.execute(stmt)])
+    df = read_frame(session, stmt)
+    df["hypothesis"] = df["hypothesis"].fillna("")
+    return df

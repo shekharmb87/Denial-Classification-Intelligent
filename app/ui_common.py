@@ -1,6 +1,7 @@
 """Shared Streamlit helpers (permission checks and the data-quality report widgets)."""
 from __future__ import annotations
 
+import re
 from typing import Dict, List, Optional, Tuple
 
 import pandas as pd
@@ -8,6 +9,35 @@ import streamlit as st
 
 from denial_agent.auth import users
 from denial_agent.ingestion.export import to_safe_csv
+
+_ASCII_PUNCTUATION = re.compile(r"([!-/:-@\[-`{-~])")
+_LINKISH = re.compile(r"([\[\]<>!])")
+
+
+def md_escape(value: object) -> str:
+    """Show a data value literally inside st.markdown. Uploaded text such as an invoice number or payer name must never be
+    read as Markdown: `![](https://...)` would make the viewer's browser fetch that address and `[x](https://...)` is a link.
+    Every ASCII punctuation mark is backslash-escaped (which renders as the same character) and whitespace is collapsed."""
+    return _ASCII_PUNCTUATION.sub(r"\\\1", " ".join(str(value).split()))
+
+
+def md_safe(text: object) -> str:
+    """For longer text that may legitimately use *emphasis* or lists (AI-written text, rule-engine warnings): keep that, but
+    neutralise what makes links, images and HTML (square brackets, angle brackets, '!')."""
+    return _LINKISH.sub(r"\\\1", str(text))
+
+
+MAX_TABLE_ROWS = 2_000
+
+
+def show_rows(df: pd.DataFrame, **kwargs) -> None:
+    """st.dataframe for a one-row-per-line table. A browser is sent every row on every click, so a big table shows its first
+    MAX_TABLE_ROWS rows and says so; the CSV download next to it has all of them."""
+    if len(df) > MAX_TABLE_ROWS:
+        st.caption("Showing the first {:,} of {:,} rows. Narrow the filters, or download the CSV for all of them.".format(
+            MAX_TABLE_ROWS, len(df)))
+    st.dataframe(df.head(MAX_TABLE_ROWS), hide_index=True, width="stretch", **kwargs)
+
 
 SEVERITY_ICON = {"error": "🔴", "warning": "🟠", "info": "🔵"}
 
@@ -40,7 +70,7 @@ def render_report(issues: pd.DataFrame, completeness: pd.DataFrame, mapped: Dict
                                     default=["error", "warning"], key=key + "_sev")
             view = issues[issues["severity"].isin(chosen)]
             st.caption("{:,} issue(s) shown".format(len(view)))
-            st.dataframe(view, hide_index=True, width="stretch")
+            show_rows(view)
 
     with tab_missing:
         st.caption("Share of loaded rows with a value for each schema column. "

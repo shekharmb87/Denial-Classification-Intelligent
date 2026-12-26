@@ -18,20 +18,25 @@ columns and diagnosis codes are dropped on upload and reported.
 | M5 Analytics | done |
 | M6 Claude explanations + executive summary | done |
 | M7 Review workflow + audit | done |
-| M8 Hardening + docs | |
+| M8 Hardening + docs | done |
 
 ## Setup (Windows, Python 3.9+)
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install pandas openpyxl pyyaml streamlit streamlit-authenticator bcrypt python-dotenv pytest
-.\.venv\Scripts\python.exe -m pip install sqlalchemy --no-deps      # see note below
+.\.venv\Scripts\python.exe -m pip install --no-deps -r requirements-tested.txt   # the exact versions the tests ran on
 .\.venv\Scripts\python.exe -m pip install -e . --no-deps
+.\.venv\Scripts\python.exe scripts\check_setup.py                                 # tells you what is missing, changes nothing
 ```
 
-> SQLAlchemy is installed with `--no-deps` because its optional `greenlet` dependency has no prebuilt wheel for
-> Python 3.9 on Windows and needs a C compiler. `greenlet` is only used for async SQLAlchemy, which this app doesn't use.
-> On Python 3.10+ a plain `pip install -e .[dev]` works.
+> `--no-deps` is deliberate: `requirements-tested.txt` already lists every package, and it keeps SQLAlchemy from asking for
+> `greenlet`, which has no prebuilt wheel for Python 3.9 on Windows and is only used for async SQLAlchemy (not used here).
+> On Python 3.10+ a plain `pip install -e ".[dev]"` also works, and picks newer versions that have not been tested.
+> `pyproject.toml` states the supported ranges; `requirements-tested.txt` is the known-good set.
+
+**Keep the data out of cloud-synced folders.** The database (`data\*.db`) and the login signing key live in `data\` by default. If this
+project sits inside OneDrive, Dropbox or similar, they are copied to that cloud. Point `DENIAL_DB_PATH` (in `.env`) at a local
+folder; `check_setup.py` warns when it sees this. See [docs/security.md](docs/security.md).
 
 ## Run
 
@@ -76,11 +81,12 @@ Set your organisation's name under **Admin → Branding**; it appears in the sid
 (until then it shows the placeholder "Your Health System").
 
 Roles: `analyst` (upload, classify, run root-cause analysis), `reviewer` (approves or rejects suggested steps), `admin` (everything + users, payer rules, audit log).
+After 5 wrong passwords an account is locked for 15 minutes; an admin can unlock it under **Admin > Users**.
 
 ## Tests
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest
+.\.venv\Scripts\python.exe -m pytest        # about 660 tests, a few minutes; no network, no real AI calls
 ```
 
 ## Denial-category mapping
@@ -198,8 +204,62 @@ How a line is classified:
   also added to existing databases); that protects against mistakes and any code path in the app, not against someone who can edit the
   database file.
 
+## Hardening, limits and performance (M8)
+
+**Security and privacy.** [docs/security.md](docs/security.md) lists each control and, as importantly, what it does not cover (plain
+HTTP, no MFA, an unencrypted database file, cloud-synced folders). In short: patient-like columns and identifier-shaped text are
+removed or refused; 5 wrong passwords lock an account for 15 minutes; uploaded text is always shown as plain text, never as links or
+images; downloads are protected against spreadsheet formulas; the audit log records failed sign-ins and every download; and
+`python scripts\check_setup.py` checks the machine without changing anything.
+
+**Limits.**
+
+| Limit | Value | What happens past it |
+|---|---|---|
+| File size | 25 MB | refused with a message |
+| Rows per file | 100,000 | refused, and the file is not read in full |
+| `.xlsx` once unzipped | 300 MB | refused; save the sheet as CSV |
+| Rows drawn in a table | 2,000 | the table says so; the CSV download has every row |
+| Wait for a busy database | 15 s | then a plain "database is busy" message |
+
+**Speed.** Measured on a developer laptop (Windows, Python 3.9, SQLite) with a synthetic file of 99,806 lines, the largest the upload
+accepts. Your machine and data will differ, but the cost grows in step with the number of lines.
+
+| Step (one-off, when you click it) | 99,806 lines |
+|---|---|
+| Validate the upload | 18 s |
+| Load it into the database | 19 s |
+| Classify | 4 s |
+| Root-cause analysis | 56 s |
+| Build the worklist | 31 s |
+
+| First time a page is opened after something changed | 99,806 lines |
+|---|---|
+| Worklist / Review / Root cause / Analytics / Classification | about 10 s / 11 s / 5 s / 10 s / 2 s |
+
+After that first open the page reads from a cache that is discarded the moment anything it depends on changes (a re-classification, a
+new analysis or worklist, a review decision), so a cached page is never out of date. A typical file of a few thousand lines takes
+seconds throughout. For files near the limit, run the one-off steps and expect to wait about three minutes in total.
+
+**Troubleshooting.**
+
+| You see | Why and what to do |
+|---|---|
+| "No user accounts exist yet" | Create the first admin: `python scripts\create_user.py --username <name> --name "<Name>" --role admin` |
+| "Too many failed attempts" | Wait 15 minutes, or ask an admin to unlock you (**Admin > Users**). If every admin is locked, wait, or create another admin with `create_user.py`. |
+| "The database is busy or unavailable" | Someone else is saving. Wait a moment and try again. If it persists, check nothing else has the `.db` file open. |
+| "File has more than 100,000 rows" | Split the file by month or payer and upload the parts. |
+| "The Excel file expands to more than 300 MB" | Save the sheet as CSV and upload that. |
+| "Run classification first" / "has not been analysed yet" | The steps go in order: Classification, then Root cause, then Worklist, then Review. |
+| Deadlines show "Unknown" | There is no filing or appeal limit for that payer. Add one under **Admin > Payer rules**; the app never guesses. |
+| Cause lines say "Insufficient evidence" | The data needed to judge them is missing; the page lists which columns would help. |
+| AI says it is unavailable | An admin must switch it on (**Admin > AI**) and a key must be set (`.env` or `ant auth login`). Nothing is sent until then. |
+| A table shows only the first 2,000 rows | Use the filters, or download the CSV. |
+| `check_setup.py` warns the database is in a synced folder | Move it: set `DENIAL_DB_PATH` in `.env` to a local folder, then restart. |
+
 ## Documentation
 
+- [docs/security.md](docs/security.md) — what is protected, how, what is not, and a checklist before you rely on it.
 - [docs/root_cause_rules.md](docs/root_cause_rules.md) — every rule, hypothesis, check and action (generated from the rule files).
 - [docs/input_schema.md](docs/input_schema.md) — accepted columns (generated from code).
 - `data/synthetic/denials_messy.csv` + `messy_manifest.json` — a deliberately broken file and the list of problems

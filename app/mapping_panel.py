@@ -6,7 +6,7 @@ import json
 
 import pandas as pd
 import streamlit as st
-from ui_common import csv_download
+from ui_common import csv_download, md_escape
 
 from denial_agent.db.session import session_scope
 from denial_agent.ingestion.loader import LoadError
@@ -33,7 +33,7 @@ def render(actor: str) -> None:
         if notes:
             with st.expander("Notes carried in the mapping file's Read Me"):
                 for key, value in notes.items():
-                    st.markdown("**{}** — {}".format(key, value))
+                    st.markdown("**{}** — {}".format(md_escape(key), md_escape(value)))
         csv_download("Download active mapping (CSV)", active_df,
                      "carc_mapping_active.csv", key="dl_active_map")
     else:

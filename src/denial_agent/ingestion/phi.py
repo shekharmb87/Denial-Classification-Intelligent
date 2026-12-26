@@ -25,3 +25,19 @@ def find_identifier(text: str) -> Optional[str]:
         if pattern.search(text):
             return label
     return None
+
+
+# For free text that people type (review comments). The column screen above flags a bare label such as "member ID", which is
+# fine in a comment ("member ID missing"), so here a label only counts when a value follows it.
+_COMMENT_PATTERNS = [p for p in _PATTERNS if p[0] != "identifier label"] + [
+    ("identifier with a value", re.compile(
+        r"(?i:\b(?:mrn|ssn|member\s*id|subscriber\s*id|dob|date of birth)\b)\W{0,3}[A-Za-z0-9/-]*\d")),
+]
+
+
+def find_identifier_in_comment(text: str) -> Optional[str]:
+    """Like find_identifier, for a typed comment. Still a heuristic, not a guarantee."""
+    for label, pattern in _COMMENT_PATTERNS:
+        if pattern.search(text):
+            return label
+    return None

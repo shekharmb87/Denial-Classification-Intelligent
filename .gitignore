@@ -6,6 +6,8 @@ __pycache__/
 .env
 # Local database, auth cookie key and generated data never get committed
 data/*.db
+data/*.db-*
+data/*.sqlite*
 data/.cookie_key
 data/synthetic/
 requirements.lock.txt

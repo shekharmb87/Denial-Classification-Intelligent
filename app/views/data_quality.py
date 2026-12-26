@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import pandas as pd
 import streamlit as st
+import cached
 import theme
-from ui_common import render_report, require
+from ui_common import render_report, require, show_rows
 
 from denial_agent.db import repository
 from denial_agent.db.session import session_scope
@@ -23,8 +24,9 @@ with session_scope() as session:
     label = st.selectbox("Batch", list(options))
     batch = next(b for b in batches if b.id == options[label])
     summary = repository.batch_summary(batch)
-    issues = repository.batch_issues_df(session, batch.id)
-    lines = repository.batch_lines_df(session, batch.id)
+    key = (cached.db_key(), batch.id)                     # a loaded batch never changes, so the batch is the whole key
+    issues = cached.batch_issues(key, batch.id)
+    lines = cached.batch_lines(key, batch.id)
     meta = dict(source=batch.source_rows, loaded=batch.loaded_rows, rejected=batch.rejected_rows,
                 invoices=batch.invoices_loaded, errors=batch.error_count, warnings=batch.warning_count,
                 batch_id=batch.id)
@@ -49,4 +51,4 @@ else:
     g2.metric("Lines per invoice (avg)", "{:.2f}".format(len(lines) / lines["invoice_number"].nunique()))
     show = ["invoice_number", "line_number", "payer_name", "cpt_hcpcs", "modifiers", "group_code", "carc", "rarc",
             "outstanding_balance", "date_of_service", "denial_date"]
-    st.dataframe(lines[show], hide_index=True, width="stretch")
+    show_rows(lines[show])

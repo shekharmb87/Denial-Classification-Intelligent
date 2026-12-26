@@ -10,8 +10,10 @@ from sqlalchemy.orm import Session
 
 from denial_agent.auth import users
 from denial_agent.db import repository
+from denial_agent.db.frames import read_frame
 from denial_agent.db.models import (AnalysisRun, Classification, Invoice, InvoiceLineDenial, PriorityItem, PriorityRun,
                                     Recommendation, ReviewDecision)
+from denial_agent.ingestion import phi
 from denial_agent.prioritization import scoring
 from denial_agent.review import workflow as wf
 from denial_agent.rootcause import service as rootcause
@@ -34,6 +36,10 @@ class StaleRun(wf.WorkflowError):
 
 class CommentRequired(wf.WorkflowError):
     """This action needs a reason."""
+
+
+class UnsafeComment(wf.WorkflowError):
+    """The comment looks like it contains a patient identifier. Nothing was saved."""
 
 
 # ---- settings ---------------------------------------------------------------------------------------------
@@ -75,6 +81,10 @@ def apply_action(session: Session, recommendation_id: int, action: str, actor: s
         raise CommentRequired("Please say why: a comment is required to {}.".format(transition.label.lower()))
     if len(note) > MAX_COMMENT_LEN:
         raise ValueError("The comment is too long (limit {} characters).".format(MAX_COMMENT_LEN))
+    found = phi.find_identifier_in_comment(note)
+    if found:                       # comments are permanent and exportable, so refuse rather than store a suspected identifier
+        raise UnsafeComment("The comment looks like it contains a {}. Comments are permanent and may be exported, so they must "
+                            "not hold patient information. Describe the reason without it.".format(found))
     if action == "approve":
         if not attested:
             raise NotAllowed("Confirm that you reviewed the evidence before approving.")
@@ -116,28 +126,30 @@ def queue_df(session: Session, batch_id: int) -> Tuple[Optional[AnalysisRun], pd
     for d in session.scalars(select(ReviewDecision).where(ReviewDecision.run_id == run.id).order_by(ReviewDecision.id)):
         last[d.recommendation_id] = d
     prio = _priority_for(session, run)
-    stmt = (select(Recommendation, Invoice, InvoiceLineDenial, Classification)
+    stmt = (select(Recommendation.id.label("rec_id"), Recommendation.line_id, Invoice.invoice_number,
+                   InvoiceLineDenial.line_number, InvoiceLineDenial.cpt_hcpcs, Invoice.payer_name, InvoiceLineDenial.carc,
+                   Classification.category_group, InvoiceLineDenial.outstanding_balance, Recommendation.seq,
+                   Recommendation.label.label("step"), Recommendation.kind, Recommendation.owner, Recommendation.draft_only,
+                   Recommendation.review_status.label("status"))
+            .select_from(Recommendation)
             .join(InvoiceLineDenial, InvoiceLineDenial.id == Recommendation.line_id)
             .join(Invoice, Invoice.id == InvoiceLineDenial.invoice_id)
             .outerjoin(Classification, Classification.line_id == InvoiceLineDenial.id)
-            .where(Recommendation.run_id == run.id).order_by(Invoice.invoice_number, InvoiceLineDenial.line_number, Recommendation.seq))
-    rows = []
-    for rec, inv, line, cl in session.execute(stmt):
-        p = prio.get(rec.line_id)
-        d = last.get(rec.id)
-        rows.append({
-            "rec_id": rec.id, "line_id": rec.line_id, "rank": p[0] if p else None,
-            "lane": scoring.TIER_LABELS[p[1]] if p else "", "score": p[2] if p else None,
-            "invoice_number": inv.invoice_number, "line_number": line.line_number, "cpt_hcpcs": line.cpt_hcpcs,
-            "payer_name": inv.payer_name, "carc": line.carc, "category_group": cl.category_group if cl else None,
-            "outstanding_balance": line.outstanding_balance, "seq": rec.seq, "step": rec.label, "kind": rec.kind,
-            "owner": rec.owner, "draft_only": rec.draft_only, "needs_review": wf.requires_review(rec.kind, rec.draft_only),
-            "status": rec.review_status, "status_label": wf.STATUS_LABELS.get(rec.review_status, rec.review_status),
-            "last_by": d.actor if d else "", "last_at": d.decided_at if d else None, "last_comment": (d.comment or "") if d else ""})
-    df = pd.DataFrame(rows, columns=cols)
-    if not df.empty:
-        df["_r"] = pd.to_numeric(df["rank"], errors="coerce").fillna(10 ** 9)
-        df = df.sort_values(["_r", "invoice_number", "line_number", "seq"]).drop(columns="_r").reset_index(drop=True)
+            .where(Recommendation.run_id == run.id))
+    df = read_frame(session, stmt)
+    if df.empty:
+        return run, pd.DataFrame(columns=cols)
+    df["rank"] = [prio[i][0] if i in prio else None for i in df["line_id"]]
+    df["lane"] = [scoring.TIER_LABELS[prio[i][1]] if i in prio else "" for i in df["line_id"]]
+    df["score"] = [prio[i][2] if i in prio else None for i in df["line_id"]]
+    df["needs_review"] = [wf.requires_review(k, d) for k, d in zip(df["kind"], df["draft_only"])]
+    df["status_label"] = [wf.STATUS_LABELS.get(st, st) for st in df["status"]]
+    df["last_by"] = [last[r].actor if r in last else "" for r in df["rec_id"]]
+    df["last_at"] = [last[r].decided_at if r in last else None for r in df["rec_id"]]
+    df["last_comment"] = [(last[r].comment or "") if r in last else "" for r in df["rec_id"]]
+    df = df[cols]
+    df["_r"] = pd.to_numeric(df["rank"], errors="coerce").fillna(10 ** 9)
+    df = df.sort_values(["_r", "invoice_number", "line_number", "seq"]).drop(columns="_r").reset_index(drop=True)
     return run, df
 
 

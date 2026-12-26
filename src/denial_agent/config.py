@@ -15,6 +15,7 @@ DATA_DIR = ROOT / "data"
 # Upload guard rails
 MAX_UPLOAD_MB = 25
 MAX_UPLOAD_ROWS = 100_000
+MAX_XLSX_EXPANDED_MB = 300     # what an .xlsx may expand to once unzipped (zip-bomb guard)
 
 SCHEMA_VERSION = "1.0"
 
@@ -53,4 +54,8 @@ def cookie_key() -> str:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     key = secrets.token_urlsafe(48)
     key_file.write_text(key, encoding="utf-8")
+    try:
+        os.chmod(key_file, 0o600)          # owner-only where the OS supports it (a no-op for group/other bits on Windows)
+    except OSError:
+        pass
     return key

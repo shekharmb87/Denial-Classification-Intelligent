@@ -9,9 +9,12 @@ font = "sans serif"
 
 [client]
 toolbarMode = "minimal"      # hides the Deploy button; keeps the menu
+showErrorDetails = "type"    # an unexpected error shows its type only; the traceback (file paths) stays in the server log
 
 [server]
 maxUploadSize = 25          # MB, matches the app's own limit in denial_agent/config.py
+enableXsrfProtection = true # on by default; stated here so nobody switches it off by accident
+enableCORS = true
 
 [browser]
 gatherUsageStats = false

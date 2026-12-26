@@ -362,3 +362,12 @@ class AuditLog(Base):
     username: Mapped[str] = mapped_column(String(32))
     action: Mapped[str] = mapped_column(String(60))
     detail: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+class LoginThrottle(Base):
+    """Consecutive failed sign-ins per known username (cleared by a good sign-in). Not part of the audit trail: it is working
+    state that expires, so it may be updated freely; each failure and lock-out is also written to the audit log."""
+    __tablename__ = "login_throttle"
+    username: Mapped[str] = mapped_column(String(32), primary_key=True)
+    failures: Mapped[int] = mapped_column(Integer, default=0)
+    last_failure_at: Mapped[Optional[dt.datetime]] = mapped_column(DateTime, nullable=True)

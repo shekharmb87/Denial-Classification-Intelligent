@@ -4,7 +4,7 @@ Design notes
 * Pure CSS animation, no JavaScript, no external fonts/images/services (works offline, nothing leaks).
 * Every animation is switched off under `prefers-reduced-motion`.
 * Cards use translucent neutrals so they read correctly on light and dark Streamlit themes.
-* Anything that came from a user or the database goes through html.escape() before it is placed in markup.
+* Anything that came from a user or the database goes through esc() before it is placed in markup.
 """
 from __future__ import annotations
 
@@ -74,7 +74,7 @@ def logo_mark_svg(size: int = 40) -> str:
         '<path d="M20 7l11 4v8c0 7.2-4.7 11.6-11 14-6.3-2.4-11-6.8-11-14v-8z" fill="none" stroke="#fff" stroke-width="2" '
         'stroke-linejoin="round" opacity=".95"/>'
         '<path d="M20 14v12M14 20h12" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg>'
-    ).format(s=size, a=TEAL, b=TEAL_LIGHT, n=html.escape(config.APP_NAME))
+    ).format(s=size, a=TEAL, b=TEAL_LIGHT, n=esc(config.APP_NAME))
 
 
 def logo_lockup_svg(provider: str) -> str:
@@ -91,7 +91,7 @@ def logo_lockup_svg(provider: str) -> str:
         'fill="{navy}">{n}</text>'
         '<text x="50" y="38" font-family="Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" '
         'fill="{a}">{p}</text></svg>'
-    ).format(n=html.escape(config.APP_NAME), p=html.escape(shown), a=TEAL, b=TEAL_LIGHT, navy=NAVY)
+    ).format(n=esc(config.APP_NAME), p=esc(shown), a=TEAL, b=TEAL_LIGHT, navy=NAVY)
 
 
 CSS = """
@@ -228,6 +228,12 @@ h2,h3{letter-spacing:-.01em}
 """
 
 
+def esc(value: object) -> str:
+    """HTML-escape a data value for the HTML helpers below, and collapse its whitespace. A newline-blank-newline inside a value
+    would otherwise end the HTML block, and everything after it would be read as Markdown (links, images)."""
+    return html.escape(" ".join(str(value).split()))
+
+
 def inject_css() -> None:
     """Call once per script run (from main.py) so every page is styled."""
     st.markdown(CSS, unsafe_allow_html=True)
@@ -237,8 +243,8 @@ def page_banner(icon_name: str, title: str, subtitle: str = "") -> None:
     st.markdown(
         '<div class="di-banner"><div class="di-badge">{ic}</div><div class="di-text">'
         '<div class="di-title" role="heading" aria-level="1">{t}</div>{s}</div>{ecg}</div>'.format(
-            ic=icon(icon_name, 28), t=html.escape(title),
-            s='<div class="di-sub">{}</div>'.format(html.escape(subtitle)) if subtitle else "", ecg=ecg_svg()),
+            ic=icon(icon_name, 28), t=esc(title),
+            s='<div class="di-sub">{}</div>'.format(esc(subtitle)) if subtitle else "", ecg=ecg_svg()),
         unsafe_allow_html=True)
 
 
@@ -250,7 +256,7 @@ def sign_in_hero(provider: str) -> None:
         '<div class="di-p">Validate denial files, classify CARC and RARC codes, and keep a person in the loop before any appeal or resubmission.</div>'
         '<div class="di-chips"><span class="di-chip">{i1}Upload &amp; validate</span><span class="di-chip">{i2}Classify CARC / RARC</span>'
         '<span class="di-chip">{i3}Evidence first</span><span class="di-chip">{i4}Human review required</span></div>{ecg}</div>'.format(
-            mark=logo_mark_svg(52), app=html.escape(config.APP_NAME), hosp=icon("hospital", 18), prov=html.escape(provider),
+            mark=logo_mark_svg(52), app=esc(config.APP_NAME), hosp=icon("hospital", 18), prov=esc(provider),
             i1=icon("upload", 16), i2=icon("classify", 16), i3=icon("search", 16), i4=icon("people", 16), ecg=ecg_svg()),
         unsafe_allow_html=True)
 
@@ -261,7 +267,7 @@ def user_card(display_name: str, username: str, role: str) -> None:
     st.markdown(
         '<div class="di-user"><div class="di-avatar">{i}</div><div style="min-width:0"><div class="di-name">{n}</div>'
         '<span class="di-pill {r}">{r}</span></div></div>'.format(
-            i=html.escape(initials), n=html.escape(display_name), r=safe_role),
+            i=esc(initials), n=esc(display_name), r=safe_role),
         unsafe_allow_html=True)
 
 
@@ -277,7 +283,7 @@ _STATUS_TEXT = {"supported": "Supported by claim data", "possible": "Possible", 
 def status_pill(status: str) -> str:
     """A coloured pill with the status in words (never colour alone)."""
     key = status if status in _STATUS_TEXT else "neutral"
-    return '<span class="di-st {k}">{t}</span>'.format(k=key, t=html.escape(_STATUS_TEXT.get(status, status or "n/a")))
+    return '<span class="di-st {k}">{t}</span>'.format(k=key, t=esc(_STATUS_TEXT.get(status, status or "n/a")))
 
 
 def human_review_banner() -> None:
@@ -300,8 +306,8 @@ def evidence_table(items) -> str:
         else:
             cls, mark, word = "bad", "✗", "does not hold" if kind == "supports" else "conflicts"
         rows.append('<tr class="{c}"><td class="m" aria-hidden="true">{m}</td><td>{l}</td><td class="v">{a}</td>'
-                    '<td class="w">{w}</td></tr>'.format(c=cls, m=mark, l=html.escape(e["label"]),
-                                                         a=html.escape(e["actual"]), w=word))
+                    '<td class="w">{w}</td></tr>'.format(c=cls, m=mark, l=esc(e["label"]),
+                                                         a=esc(e["actual"]), w=word))
     return '<table class="di-ev">{}</table>'.format("".join(rows)) if rows else ""
 
 
@@ -312,23 +318,23 @@ def missing_list(items) -> str:
     for mi in items:
         label = mi["label"][:1].upper() + mi["label"][1:]
         if mi["type"] == "field":
-            lis.append("<li><b>{}</b> &mdash; {}</li>".format(html.escape(label), html.escape(mi["why"])))
+            lis.append("<li><b>{}</b> &mdash; {}</li>".format(esc(label), esc(mi["why"])))
         elif mi["type"] == "policy":
             lis.append("<li><b>{}</b> &mdash; {} <span class=\"di-muted\">(by design; not something to chase)</span></li>".format(
-                html.escape(label), html.escape(mi["why"])))
+                esc(label), esc(mi["why"])))
         else:
-            lis.append("<li>{} <span class=\"di-muted\">(not in this tool's data)</span></li>".format(html.escape(label)))
+            lis.append("<li>{} <span class=\"di-muted\">(not in this tool's data)</span></li>".format(esc(label)))
     return '<ul class="di-miss">{}</ul>'.format("".join(lis))
 
 
 def action_card(n: int, rec) -> str:
-    tags = ['<span class="di-tag">Owner: {}</span>'.format(html.escape(rec["owner"]))]
+    tags = ['<span class="di-tag">Owner: {}</span>'.format(esc(rec["owner"]))]
     if rec["kind"] != "none":
-        tags.insert(0, '<span class="di-tag">{}</span>'.format(html.escape(rec["kind"])))
+        tags.insert(0, '<span class="di-tag">{}</span>'.format(esc(rec["kind"])))
     if rec["draft_only"]:
         tags.append('<span class="di-tag draft">Draft only - a person reviews and sends</span>')
     if rec["source"] == "mapping":
         tags.append('<span class="di-tag map">Generic playbook step from your mapping</span>')
     return ('<div class="di-act"><div class="n">{n}</div><div><div class="t">{t}</div><div class="d">{d}</div>{tags}'
             '<div class="why">{w}</div></div></div>').format(
-        n=n, t=html.escape(rec["label"]), d=html.escape(rec["detail"]), tags="".join(tags), w=html.escape(rec["rationale"]))
+        n=n, t=esc(rec["label"]), d=esc(rec["detail"]), tags="".join(tags), w=esc(rec["rationale"]))

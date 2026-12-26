@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import datetime as dt
-import html
 
 import pandas as pd
 import streamlit as st
 import ai_ui
+import cached
 import theme
-from ui_common import csv_download, current_user, require
+from ui_common import csv_download, current_user, md_escape, md_safe, require, show_rows
 
 from denial_agent.auth import users
 from denial_agent.classification import service as classify
@@ -83,9 +83,10 @@ for reason in reasons:
     st.warning(reason + " Re-run the analysis to refresh these results.")
 
 with session_scope() as session:
-    df = rc.line_results_df(session, run_info[0])
-    missing = rc.missing_info_df(session, run_info[0])
-    recs_all = rc.recommendations_df(session, run_info[0])
+    key = cached.token(session, batch_id)
+df = cached.line_results(key, batch_id, run_info[0])
+missing = cached.missing_info(key, batch_id, run_info[0])
+recs_all = cached.recommendations(key, batch_id, run_info[0])
 
 analysed = df[df["outcome"] == m.ANALYSED]
 counts = analysed["primary_status"].value_counts()
@@ -149,7 +150,7 @@ with tab_lines:
         view = view[view["warnings"] != ""]
     view = view.sort_values("outstanding_balance", ascending=False)
     st.caption("{:,} line(s), largest balance first.".format(len(view)))
-    st.dataframe(view.drop(columns=["line_id", "outcome", "as_of"]), hide_index=True, width="stretch", column_config={
+    show_rows(view.drop(columns=["line_id", "outcome", "as_of"]), column_config={
         "outstanding_balance": st.column_config.NumberColumn("outstanding $", format="$%.2f")})
     d1, d2 = st.columns(2)
     with d1:
@@ -173,11 +174,11 @@ with tab_lines:
         with session_scope() as session:
             detail = rc.line_detail(session, run_info[0], int(line_id))
 
-        st.markdown("**{}** · line {} · {} · {} · CARC {}{} · {} ({})".format(
+        st.markdown("**{}** · line {} · {} · {} · CARC {}{} · {} ({})".format(*(md_escape(v) for v in (
             row["invoice_number"], row["line_number"], row["cpt_hcpcs"], row["payer_name"], row["carc"],
-            " / RARC " + row["rarc"] if row["rarc"] else "", row["category_group"], row["category"]))
+            " / RARC " + row["rarc"] if row["rarc"] else "", row["category_group"], row["category"]))))
         for w in detail["warnings"]:
-            st.warning(w)
+            st.warning(md_safe(w))
 
         st.markdown("#### Likely causes, with the evidence")
         primary = [h for h in detail["hypotheses"] if h["is_primary"]]
@@ -186,7 +187,7 @@ with tab_lines:
         def show(h):
             st.markdown(
                 '<div class="di-hyp {s}">{pill}<span class="di-hid">{hid}</span><div class="di-stmt">{stmt}</div>{ev}{miss}</div>'.format(
-                    s=h["status"], pill=theme.status_pill(h["status"]), hid=h["id"], stmt=html.escape(h["statement"]),
+                    s=theme.esc(h["status"]), pill=theme.status_pill(h["status"]), hid=theme.esc(h["id"]), stmt=theme.esc(h["statement"]),
                     ev=theme.evidence_table(h["evidence"]),
                     miss=("<div style='margin-top:8px'><b>Missing information</b></div>" + theme.missing_list(h["missing"]))
                     if h["missing"] else ""),
